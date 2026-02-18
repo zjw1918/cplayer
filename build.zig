@@ -7,7 +7,6 @@ pub fn build(b: *std.Build) void {
     const exe = b.addExecutable(.{
         .name = "cplayer",
         .root_module = b.createModule(.{
-            .root_source_file = b.path("src/main.zig"),
             .target = target,
             .optimize = optimize,
         }),
@@ -15,6 +14,7 @@ pub fn build(b: *std.Build) void {
 
     exe.addCSourceFiles(.{
         .files = &.{
+            "src/main.c",
             "src/app/app.c",
             "src/player/player.c",
             "src/video/video_decoder.c",
