@@ -5,6 +5,7 @@
 #include <SDL3/SDL_timer.h>
 #include "app/app.h"
 #include "player/player.h"
+#include "player/playback_core.h"
 #include "ui/ui.h"
 #include "renderer/renderer.h"
 #include "audio/audio_output.h"
@@ -15,6 +16,7 @@ static UIState g_ui;
 static Renderer g_renderer;
 static AudioOutput g_audio_output;
 static VideoPipeline g_video_pipeline;
+static PlaybackCore g_playback_core;
 
 static void render_video(void* userdata) {
     Renderer* ren = (Renderer*)userdata;
@@ -25,78 +27,10 @@ static void render_video(void* userdata) {
     }
 }
 
-static int start_media_playback(const char* filepath, int* video_pipeline_initialized, int* audio_output_initialized) {
-    if (!filepath || !video_pipeline_initialized || !audio_output_initialized) {
-        return -1;
-    }
-
-    if (*video_pipeline_initialized) {
-        video_pipeline_destroy(&g_video_pipeline);
-        *video_pipeline_initialized = 0;
-    }
-
-    if (*audio_output_initialized) {
-        audio_output_destroy(&g_audio_output);
-        *audio_output_initialized = 0;
-    }
-
-    if (player_open(&g_player, filepath) != 0) {
-        fprintf(stderr, "Failed to open media: %s\n", filepath);
-        return -1;
-    }
-
-    if (video_pipeline_init(&g_video_pipeline, &g_player) != 0) {
-        fprintf(stderr, "Failed to init video pipeline\n");
-        return -1;
-    }
-    *video_pipeline_initialized = 1;
-
-    if (audio_output_init(&g_audio_output, &g_player) != 0) {
-        fprintf(stderr, "Failed to init audio output\n");
-        video_pipeline_destroy(&g_video_pipeline);
-        *video_pipeline_initialized = 0;
-        return -1;
-    }
-    *audio_output_initialized = 1;
-
-    if (player_command(&g_player, PLAYER_COMMAND_PLAY) != 0) {
-        fprintf(stderr, "Failed to switch player to playing state\n");
-        audio_output_destroy(&g_audio_output);
-        *audio_output_initialized = 0;
-        video_pipeline_destroy(&g_video_pipeline);
-        *video_pipeline_initialized = 0;
-        return -1;
-    }
-
-    if (audio_output_start(&g_audio_output) != 0) {
-        fprintf(stderr, "Failed to start audio output\n");
-        audio_output_destroy(&g_audio_output);
-        *audio_output_initialized = 0;
-        video_pipeline_destroy(&g_video_pipeline);
-        *video_pipeline_initialized = 0;
-        return -1;
-    }
-
-    audio_output_set_volume(&g_audio_output, g_player.volume);
-    audio_output_set_playback_speed(&g_audio_output, player_get_playback_speed(&g_player));
-
-    if (video_pipeline_start(&g_video_pipeline) != 0) {
-        fprintf(stderr, "Failed to start video pipeline\n");
-        audio_output_destroy(&g_audio_output);
-        *audio_output_initialized = 0;
-        video_pipeline_destroy(&g_video_pipeline);
-        *video_pipeline_initialized = 0;
-        return -1;
-    }
-
-    return 0;
-}
-
 int main(int argc, char* argv[]) {
     int exit_code = 1;
-    int video_pipeline_initialized = 0;
-    int audio_output_initialized = 0;
     int ui_initialized = 0;
+    int playback_core_initialized = 0;
 
     setbuf(stdout, NULL);
     setbuf(stderr, NULL);
@@ -126,16 +60,27 @@ int main(int argc, char* argv[]) {
         fprintf(stderr, "Failed to init UI\n");
         goto cleanup;
     }
-    ui_set_player(&g_player);
     ui_initialized = 1;
 
+    if (playback_core_init(&g_playback_core, &g_player, &g_audio_output, &g_video_pipeline) != 0) {
+        fprintf(stderr, "Failed to init playback core\n");
+        goto cleanup;
+    }
+    playback_core_initialized = 1;
+
+    if (playback_core_start(&g_playback_core) != 0) {
+        fprintf(stderr, "Failed to start playback core\n");
+        goto cleanup;
+    }
+
     if (argc > 1) {
-        if (start_media_playback(argv[1], &video_pipeline_initialized, &audio_output_initialized) != 0) {
-            goto cleanup;
-        }
+        (void)playback_core_open(&g_playback_core, argv[1]);
     }
 
     memset(&g_ui, 0, sizeof(g_ui));
+    PlaybackSnapshot snapshot;
+    memset(&snapshot, 0, sizeof(snapshot));
+    snapshot.state = PLAYER_STATE_STOPPED;
 
     while (app.running) {
         app_poll_events(&app);
@@ -145,43 +90,49 @@ int main(int argc, char* argv[]) {
 
         char selected_path[1024];
         if (ui_take_selected_file(selected_path, sizeof(selected_path))) {
-            (void)start_media_playback(selected_path, &video_pipeline_initialized, &audio_output_initialized);
+            (void)playback_core_open(&g_playback_core, selected_path);
         }
 
-        PlayerState state = player_get_state(&g_player);
-
-        if (audio_output_initialized) {
-            audio_output_set_paused(&g_audio_output, state != PLAYER_STATE_PLAYING);
-        }
-
-        if (g_player.seek_pending) {
-            if (player_apply_seek(&g_player) == 0) {
-                if (audio_output_initialized) {
-                    audio_output_reset(&g_audio_output);
-                    state = player_get_state(&g_player);
-                    audio_output_set_paused(&g_audio_output, state != PLAYER_STATE_PLAYING);
-                }
-                if (video_pipeline_initialized) {
-                    video_pipeline_reset(&g_video_pipeline);
-                }
-            } else {
-                SDL_Delay(2);
+        UIAction action;
+        while (ui_take_action(&action)) {
+            switch (action.type) {
+                case UI_ACTION_PLAY:
+                    (void)playback_core_play(&g_playback_core);
+                    break;
+                case UI_ACTION_PAUSE:
+                    (void)playback_core_pause(&g_playback_core);
+                    break;
+                case UI_ACTION_STOP:
+                    (void)playback_core_stop(&g_playback_core);
+                    break;
+                case UI_ACTION_TOGGLE_PLAY_PAUSE:
+                    (void)playback_core_toggle_play_pause(&g_playback_core);
+                    break;
+                case UI_ACTION_SEEK_ABS:
+                    (void)playback_core_seek_abs(&g_playback_core, action.value);
+                    break;
+                case UI_ACTION_SET_VOLUME:
+                    (void)playback_core_set_volume(&g_playback_core, action.value);
+                    break;
+                case UI_ACTION_SET_SPEED:
+                    (void)playback_core_set_speed(&g_playback_core, action.value);
+                    break;
+                case UI_ACTION_NONE:
+                default:
+                    break;
             }
         }
 
-        if (state == PLAYER_STATE_PLAYING && video_pipeline_initialized) {
-            double master_clock = -1.0;
-            if (audio_output_get_master_clock(&g_audio_output, &master_clock) == 0) {
-                g_player.current_time = master_clock;
-            }
+        (void)playback_core_get_snapshot(&g_playback_core, &snapshot);
 
+        if (snapshot.state == PLAYER_STATE_PLAYING) {
             uint8_t* frame_data = NULL;
             int frame_width = 0;
             int frame_height = 0;
             int frame_linesize = 0;
-            int frame_ready = video_pipeline_get_frame_for_render(
-                &g_video_pipeline,
-                master_clock,
+            int frame_ready = playback_core_get_frame_for_render(
+                &g_playback_core,
+                snapshot.current_time,
                 &frame_data,
                 &frame_width,
                 &frame_height,
@@ -191,23 +142,11 @@ int main(int argc, char* argv[]) {
                 if (renderer_upload_video(&g_renderer, frame_data, frame_width, frame_height, frame_linesize) != 0) {
                     fprintf(stderr, "Failed to upload video frame\n");
                 }
-                if (master_clock < 0.0 && !player_has_audio(&g_player)) {
-                    g_player.current_time = player_get_video_pts(&g_player);
-                }
             }
         }
 
-        if (g_player.duration > 0.0 && g_player.current_time > g_player.duration) {
-            g_player.current_time = g_player.duration;
-        }
-
         ui_new_frame();
-        ui_render(&g_ui, &g_player);
-
-        if (audio_output_initialized) {
-            audio_output_set_volume(&g_audio_output, g_player.volume);
-            audio_output_set_playback_speed(&g_audio_output, player_get_playback_speed(&g_player));
-        }
+        ui_render(&g_ui, &snapshot);
 
         app_present(&app);
         SDL_Delay(16);
@@ -216,12 +155,8 @@ int main(int argc, char* argv[]) {
     exit_code = 0;
 
 cleanup:
-    if (video_pipeline_initialized) {
-        video_pipeline_destroy(&g_video_pipeline);
-    }
-
-    if (audio_output_initialized) {
-        audio_output_destroy(&g_audio_output);
+    if (playback_core_initialized) {
+        playback_core_destroy(&g_playback_core);
     }
 
     if (ui_initialized) {

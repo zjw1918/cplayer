@@ -27,6 +27,7 @@ pub fn build(b: *std.Build) void {
             "src/app/app.c",
             "src/player/player.c",
             "src/player/demuxer.c",
+            "src/player/playback_core.c",
             "src/video/video_decoder.c",
             "src/video/video_pipeline.c",
             "src/renderer/renderer.c",
