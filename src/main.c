@@ -59,7 +59,14 @@ static int start_media_playback(const char* filepath, int* video_pipeline_initia
     }
     *audio_output_initialized = 1;
 
-    player_play(&g_player);
+    if (player_command(&g_player, PLAYER_COMMAND_PLAY) != 0) {
+        fprintf(stderr, "Failed to switch player to playing state\n");
+        audio_output_destroy(&g_audio_output);
+        *audio_output_initialized = 0;
+        video_pipeline_destroy(&g_video_pipeline);
+        *video_pipeline_initialized = 0;
+        return -1;
+    }
 
     if (audio_output_start(&g_audio_output) != 0) {
         fprintf(stderr, "Failed to start audio output\n");
@@ -119,6 +126,7 @@ int main(int argc, char* argv[]) {
         fprintf(stderr, "Failed to init UI\n");
         goto cleanup;
     }
+    ui_set_player(&g_player);
     ui_initialized = 1;
 
     if (argc > 1) {
@@ -137,13 +145,21 @@ int main(int argc, char* argv[]) {
 
         char selected_path[1024];
         if (ui_take_selected_file(selected_path, sizeof(selected_path))) {
-            start_media_playback(selected_path, &video_pipeline_initialized, &audio_output_initialized);
+            (void)start_media_playback(selected_path, &video_pipeline_initialized, &audio_output_initialized);
+        }
+
+        PlayerState state = player_get_state(&g_player);
+
+        if (audio_output_initialized) {
+            audio_output_set_paused(&g_audio_output, state != PLAYER_STATE_PLAYING);
         }
 
         if (g_player.seek_pending) {
             if (player_apply_seek(&g_player) == 0) {
                 if (audio_output_initialized) {
                     audio_output_reset(&g_audio_output);
+                    state = player_get_state(&g_player);
+                    audio_output_set_paused(&g_audio_output, state != PLAYER_STATE_PLAYING);
                 }
                 if (video_pipeline_initialized) {
                     video_pipeline_reset(&g_video_pipeline);
@@ -153,7 +169,7 @@ int main(int argc, char* argv[]) {
             }
         }
 
-        if (g_player.state == PLAYER_STATE_PLAYING && video_pipeline_initialized) {
+        if (state == PLAYER_STATE_PLAYING && video_pipeline_initialized) {
             double master_clock = -1.0;
             if (audio_output_get_master_clock(&g_audio_output, &master_clock) == 0) {
                 g_player.current_time = master_clock;
@@ -175,7 +191,7 @@ int main(int argc, char* argv[]) {
                 if (renderer_upload_video(&g_renderer, frame_data, frame_width, frame_height, frame_linesize) != 0) {
                     fprintf(stderr, "Failed to upload video frame\n");
                 }
-                if (master_clock < 0.0) {
+                if (master_clock < 0.0 && !player_has_audio(&g_player)) {
                     g_player.current_time = player_get_video_pts(&g_player);
                 }
             }

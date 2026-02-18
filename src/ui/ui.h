@@ -16,6 +16,7 @@ typedef struct {
 } UIState;
 
 int ui_init(App* app);
+void ui_set_player(Player* player);
 void ui_shutdown(void);
 void ui_new_frame(void);
 void ui_render(UIState* ui, Player* player);

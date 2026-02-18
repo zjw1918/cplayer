@@ -3,8 +3,13 @@
 #include <stdlib.h>
 #include <string.h>
 
-#define AUDIO_RING_MIN_SIZE 65536
+#define AUDIO_RING_MIN_SIZE 32768
 #define AUDIO_CALLBACK_CHUNK_BYTES 4096
+#define AUDIO_RING_SIZE_SECONDS 1
+#define AUDIO_RING_TARGET_NUM 3
+#define AUDIO_RING_TARGET_DEN 4
+#define AUDIO_RING_RESUME_NUM 1
+#define AUDIO_RING_RESUME_DEN 2
 
 static size_t ring_read_locked(AudioOutput* output, uint8_t* dst, size_t len) {
     if (output->ring_used == 0 || len == 0) {
@@ -52,6 +57,7 @@ static void ring_write_locked(AudioOutput* output, const uint8_t* src, size_t le
 
 static int audio_decode_thread_main(void* userdata) {
     AudioOutput* output = (AudioOutput*)userdata;
+    int decode_throttled = 0;
 
     while (1) {
         SDL_LockMutex(output->ring_mutex);
@@ -62,8 +68,35 @@ static int audio_decode_thread_main(void* userdata) {
             break;
         }
 
-        if (output->player->state != PLAYER_STATE_PLAYING) {
+        if (player_get_state(output->player) != PLAYER_STATE_PLAYING) {
             SDL_Delay(2);
+            continue;
+        }
+
+        int stream_queued = SDL_GetAudioStreamQueued(output->stream);
+        if (stream_queued < 0) {
+            stream_queued = 0;
+        }
+
+        int should_decode = 1;
+        SDL_LockMutex(output->ring_mutex);
+        size_t buffered = output->ring_used + (size_t)stream_queued;
+        if (output->ring_target_bytes > 0) {
+            if (decode_throttled) {
+                if (buffered > output->ring_resume_bytes) {
+                    should_decode = 0;
+                } else {
+                    decode_throttled = 0;
+                }
+            } else if (buffered >= output->ring_target_bytes) {
+                decode_throttled = 1;
+                should_decode = 0;
+            }
+        }
+        SDL_UnlockMutex(output->ring_mutex);
+
+        if (!should_decode) {
+            SDL_Delay(1);
             continue;
         }
 
@@ -86,11 +119,41 @@ static int audio_decode_thread_main(void* userdata) {
 
         const uint8_t* src = samples;
         double pts = player_get_audio_pts(output->player);
+        double frame_duration = 0.0;
+        if (output->sample_rate > 0 && nb_samples > 0) {
+            frame_duration = (double)nb_samples / (double)output->sample_rate;
+        }
 
         SDL_LockMutex(output->ring_mutex);
         if (output->decode_running && output->clock_base_pts < 0.0 && pts >= 0.0) {
-            output->clock_base_pts = pts;
+            if (!output->pts_offset_valid) {
+                output->pts_offset = pts - output->expected_start_pts;
+                output->pts_offset_valid = 1;
+            }
+            double adjusted_pts = pts - output->pts_offset;
+            output->clock_base_pts = adjusted_pts;
             output->clock_base_time_ns = SDL_GetTicksNS();
+        }
+
+        if (output->decode_running && frame_duration > 0.0) {
+            double frame_start = output->expected_start_pts;
+            if (pts >= 0.0) {
+                if (!output->pts_offset_valid) {
+                    output->pts_offset = pts - output->expected_start_pts;
+                    output->pts_offset_valid = 1;
+                }
+                frame_start = pts - output->pts_offset;
+            }
+
+            if (!output->decoded_end_valid) {
+                output->decoded_end_pts = frame_start;
+                output->decoded_end_valid = 1;
+            } else if (frame_start < output->decoded_end_pts) {
+                frame_start = output->decoded_end_pts;
+            }
+
+            output->decoded_end_pts = frame_start + frame_duration;
+            output->clock_base_pts = output->decoded_end_pts;
         }
 
         while (output->decode_running && bytes_remaining > 0) {
@@ -125,7 +188,7 @@ static void audio_callback(void* userdata, SDL_AudioStream* stream, int addition
     (void)total_amount;
 
     AudioOutput* output = (AudioOutput*)userdata;
-    if (!output || !output->enabled || !output->device_opened || output->player->state != PLAYER_STATE_PLAYING || additional_amount <= 0) {
+    if (!output || !output->enabled || !output->device_opened || player_get_state(output->player) != PLAYER_STATE_PLAYING || additional_amount <= 0) {
         return;
     }
 
@@ -169,6 +232,7 @@ int audio_output_init(AudioOutput* output, Player* player) {
     output->enabled = player_has_audio(player) ? 1 : 0;
     output->clock_base_pts = -1.0;
     output->playback_speed = player_get_playback_speed(player);
+    output->expected_start_pts = player->current_time;
 
     if (!output->enabled) {
         return 0;
@@ -195,7 +259,8 @@ int audio_output_start(AudioOutput* output) {
     int sample_rate = output->sample_rate;
     int channels = player_get_audio_channels(output->player);
 
-    size_t ring_size = (size_t)sample_rate * (size_t)channels * sizeof(float) * 2;
+    size_t bytes_per_second = (size_t)sample_rate * (size_t)channels * sizeof(float);
+    size_t ring_size = bytes_per_second * AUDIO_RING_SIZE_SECONDS;
     if (ring_size < AUDIO_RING_MIN_SIZE) {
         ring_size = AUDIO_RING_MIN_SIZE;
     }
@@ -209,6 +274,14 @@ int audio_output_start(AudioOutput* output) {
     output->ring_read_pos = 0;
     output->ring_write_pos = 0;
     output->ring_used = 0;
+    output->ring_target_bytes = (ring_size * AUDIO_RING_TARGET_NUM) / AUDIO_RING_TARGET_DEN;
+    if (output->ring_target_bytes < (size_t)(AUDIO_CALLBACK_CHUNK_BYTES * 4)) {
+        output->ring_target_bytes = (size_t)(AUDIO_CALLBACK_CHUNK_BYTES * 4);
+    }
+    if (output->ring_target_bytes > output->ring_size) {
+        output->ring_target_bytes = output->ring_size;
+    }
+    output->ring_resume_bytes = (output->ring_target_bytes * AUDIO_RING_RESUME_NUM) / AUDIO_RING_RESUME_DEN;
 
     output->ring_mutex = SDL_CreateMutex();
     if (!output->ring_mutex) {
@@ -247,7 +320,16 @@ int audio_output_start(AudioOutput* output) {
     }
 
     output->device_opened = 1;
-    SDL_ResumeAudioStreamDevice(output->stream);
+    output->paused = 0;
+    output->pause_started_ns = 0;
+    output->paused_total_ns = 0;
+    output->pts_offset_valid = 0;
+    output->pts_offset = 0.0;
+    output->decoded_end_valid = 0;
+    output->decoded_end_pts = 0.0;
+    if (!SDL_ResumeAudioStreamDevice(output->stream)) {
+        fprintf(stderr, "Failed to resume audio stream device: %s\n", SDL_GetError());
+    }
     return 0;
 }
 
@@ -270,8 +352,22 @@ void audio_output_reset(AudioOutput* output) {
     output->ring_used = 0;
     output->clock_base_pts = -1.0;
     output->clock_base_time_ns = 0;
+    output->expected_start_pts = output->player ? output->player->current_time : 0.0;
+    output->pts_offset_valid = 0;
+    output->pts_offset = 0.0;
+    output->decoded_end_valid = 0;
+    output->decoded_end_pts = 0.0;
+    output->pause_started_ns = 0;
+    output->paused_total_ns = 0;
+    output->paused = 0;
     SDL_BroadcastCondition(output->can_write);
     SDL_UnlockMutex(output->ring_mutex);
+
+    if (output->stream) {
+        if (!SDL_ResumeAudioStreamDevice(output->stream)) {
+            fprintf(stderr, "Failed to resume audio stream device: %s\n", SDL_GetError());
+        }
+    }
 }
 
 void audio_output_set_volume(AudioOutput* output, double volume) {
@@ -305,6 +401,36 @@ void audio_output_set_playback_speed(AudioOutput* output, double speed) {
     SDL_SetAudioStreamFrequencyRatio(output->stream, (float)output->playback_speed);
 }
 
+void audio_output_set_paused(AudioOutput* output, int paused) {
+    if (!output || !output->enabled || !output->stream || !output->ring_mutex) {
+        return;
+    }
+
+    int target_paused = paused ? 1 : 0;
+    Uint64 now_ns = SDL_GetTicksNS();
+
+    SDL_LockMutex(output->ring_mutex);
+    if (target_paused && !output->paused) {
+        output->paused = 1;
+        output->pause_started_ns = now_ns;
+    } else if (!target_paused && output->paused) {
+        if (output->pause_started_ns > 0 && now_ns > output->pause_started_ns) {
+            output->paused_total_ns += (now_ns - output->pause_started_ns);
+        }
+        output->paused = 0;
+        output->pause_started_ns = 0;
+    }
+    SDL_UnlockMutex(output->ring_mutex);
+
+    int device_paused = SDL_AudioStreamDevicePaused(output->stream) ? 1 : 0;
+    if (target_paused != device_paused) {
+        int ok = target_paused ? SDL_PauseAudioStreamDevice(output->stream) : SDL_ResumeAudioStreamDevice(output->stream);
+        if (!ok) {
+            fprintf(stderr, "Failed to %s audio stream device: %s\n", target_paused ? "pause" : "resume", SDL_GetError());
+        }
+    }
+}
+
 void audio_output_destroy(AudioOutput* output) {
     if (output->decode_thread && output->ring_mutex) {
         SDL_LockMutex(output->ring_mutex);
@@ -317,6 +443,9 @@ void audio_output_destroy(AudioOutput* output) {
     }
 
     output->decode_running = 0;
+    output->paused = 0;
+    output->pause_started_ns = 0;
+    output->paused_total_ns = 0;
     output->sample_rate = 0;
     output->playback_speed = 1.0;
 
@@ -344,9 +473,15 @@ void audio_output_destroy(AudioOutput* output) {
     output->ring_read_pos = 0;
     output->ring_write_pos = 0;
     output->ring_used = 0;
+    output->ring_target_bytes = 0;
+    output->ring_resume_bytes = 0;
     output->device_opened = 0;
     output->clock_base_pts = -1.0;
     output->clock_base_time_ns = 0;
+    output->pts_offset_valid = 0;
+    output->pts_offset = 0.0;
+    output->decoded_end_valid = 0;
+    output->decoded_end_pts = 0.0;
 }
 
 int audio_output_get_master_clock(AudioOutput* output, double* out_clock) {
@@ -355,14 +490,14 @@ int audio_output_get_master_clock(AudioOutput* output, double* out_clock) {
     }
 
     SDL_LockMutex(output->ring_mutex);
-    if (output->clock_base_pts < 0.0) {
+    if (!output->decoded_end_valid) {
         SDL_UnlockMutex(output->ring_mutex);
         return -1;
     }
 
-    double base_pts = output->clock_base_pts;
-    Uint64 base_time_ns = output->clock_base_time_ns;
-    Uint64 now_ns = SDL_GetTicksNS();
+    double decoded_end_pts = output->decoded_end_pts;
+    double expected_start_pts = output->expected_start_pts;
+    size_t ring_used = output->ring_used;
     SDL_UnlockMutex(output->ring_mutex);
 
     int stream_queued = SDL_GetAudioStreamQueued(output->stream);
@@ -370,13 +505,16 @@ int audio_output_get_master_clock(AudioOutput* output, double* out_clock) {
         stream_queued = 0;
     }
 
-    double buffered_bytes = (double)stream_queued;
+    double buffered_bytes = (double)stream_queued + (double)ring_used;
     double bytes_per_second = (double)output->bytes_per_frame * (double)output->sample_rate;
-    double buffered_seconds = bytes_per_second > 0.0 ? (buffered_bytes / bytes_per_second) : 0.0;
-    double elapsed_seconds = (double)(now_ns - base_time_ns) / 1000000000.0;
-    *out_clock = base_pts + (elapsed_seconds * output->playback_speed) - buffered_seconds;
-    if (*out_clock < base_pts) {
-        *out_clock = base_pts;
+    if (bytes_per_second <= 0.0) {
+        return -1;
+    }
+
+    double buffered_seconds = buffered_bytes / bytes_per_second;
+    *out_clock = decoded_end_pts - buffered_seconds;
+    if (*out_clock < expected_start_pts) {
+        *out_clock = expected_start_pts;
     }
     return 0;
 }

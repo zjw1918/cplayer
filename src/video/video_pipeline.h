@@ -37,6 +37,9 @@ typedef struct {
 
     double clock_base_pts;
     Uint64 clock_base_time_ns;
+    double expected_start_pts;
+    int pts_offset_valid;
+    double pts_offset;
 } VideoPipeline;
 
 int video_pipeline_init(VideoPipeline* pipeline, Player* player);

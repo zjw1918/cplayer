@@ -9,6 +9,7 @@
 
 typedef struct {
     App* app;
+    Player* player;
     VkDescriptorPool descriptor_pool;
     SDL_Mutex* file_mutex;
     char selected_file[1024];
@@ -17,6 +18,16 @@ typedef struct {
 } UIRuntime;
 
 static UIRuntime g_ui_runtime;
+
+static double clamp_value(double value, double min_value, double max_value) {
+    if (value < min_value) {
+        return min_value;
+    }
+    if (value > max_value) {
+        return max_value;
+    }
+    return value;
+}
 
 static void format_time(double seconds, char* out, size_t out_size) {
     if (!out || out_size == 0) {
@@ -122,6 +133,10 @@ int ui_init(App* app) {
     return 0;
 }
 
+void ui_set_player(Player* player) {
+    g_ui_runtime.player = player;
+}
+
 void ui_shutdown(void) {
     if (g_ui_runtime.app && g_ui_runtime.app->device) {
         vkDeviceWaitIdle(g_ui_runtime.app->device);
@@ -145,6 +160,7 @@ void ui_shutdown(void) {
     }
 
     g_ui_runtime.app = NULL;
+    g_ui_runtime.player = NULL;
     g_ui_runtime.has_selected_file = 0;
     g_ui_runtime.selected_file[0] = '\0';
 }
@@ -168,11 +184,32 @@ void ui_render(UIState* ui, Player* player) {
         return;
     }
 
-    ImGui::SetNextWindowPos(ImVec2(20.0f, 20.0f), ImGuiCond_Once);
-    ImGui::SetNextWindowSize(ImVec2(640.0f, 140.0f), ImGuiCond_Once);
+    g_ui_runtime.player = player;
+    PlayerState state = player_get_state(player);
+    int has_media = player_has_media_loaded(player);
 
-    ImGuiWindowFlags flags = ImGuiWindowFlags_NoCollapse;
-    if (ImGui::Begin("CPlayer", NULL, flags)) {
+    const ImGuiViewport* viewport = ImGui::GetMainViewport();
+    const float panel_padding_x = 12.0f;
+    const float panel_padding_y = 4.0f;
+    const float panel_item_spacing_y = 4.0f;
+    const float frame_h = ImGui::GetFrameHeight();
+    const float text_h = ImGui::GetTextLineHeight();
+    float panel_height = (panel_padding_y * 2.0f) + frame_h + panel_item_spacing_y + frame_h + panel_item_spacing_y + text_h;
+    if (panel_height < 64.0f) {
+        panel_height = 64.0f;
+    }
+    ImGui::SetNextWindowPos(ImVec2(viewport->Pos.x, viewport->Pos.y + viewport->Size.y - panel_height));
+    ImGui::SetNextWindowSize(ImVec2(viewport->Size.x, panel_height));
+
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, 0.0f);
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowBorderSize, 0.0f);
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(panel_padding_x, panel_padding_y));
+    ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(ImGui::GetStyle().ItemSpacing.x, panel_item_spacing_y));
+    ImGui::SetNextWindowBgAlpha(0.84f);
+
+    ImGuiWindowFlags flags = ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoMove |
+                             ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_NoSavedSettings;
+    if (ImGui::Begin("Playback Controller", NULL, flags)) {
         if (ImGui::Button("Open")) {
             const SDL_DialogFileFilter filters[] = {
                 { "Video", "mp4;m4v;mov;mkv;webm;avi;ts;flv;wmv" },
@@ -182,38 +219,46 @@ void ui_render(UIState* ui, Player* player) {
         }
 
         ImGui::SameLine();
-        if (player->state == PLAYER_STATE_PLAYING) {
+        if (!has_media) {
+            ImGui::BeginDisabled();
+        }
+        if (state == PLAYER_STATE_PLAYING) {
             if (ImGui::Button("Pause")) {
-                player_pause(player);
+                (void)player_command(player, PLAYER_COMMAND_PAUSE);
             }
         } else {
             if (ImGui::Button("Play")) {
-                player_play(player);
+                (void)player_command(player, PLAYER_COMMAND_PLAY);
             }
         }
 
         ImGui::SameLine();
         if (ImGui::Button("Stop")) {
-            player_stop(player);
+            (void)player_command(player, PLAYER_COMMAND_STOP);
+        }
+        if (!has_media) {
+            ImGui::EndDisabled();
         }
 
         char current_time_text[32];
         char duration_text[32];
         format_time(player->current_time, current_time_text, sizeof(current_time_text));
         format_time(player->duration, duration_text, sizeof(duration_text));
+
         ImGui::SameLine();
         ImGui::Text("%s / %s", current_time_text, duration_text);
+
+        float available_width = ImGui::GetContentRegionAvail().x;
+        float seek_width = available_width - 310.0f;
+        if (seek_width < 120.0f) {
+            seek_width = 120.0f;
+        }
+        ImGui::SetNextItemWidth(seek_width);
 
         float max_seek = player->duration > 0.0 ? (float)player->duration : 0.0f;
         float seek_value = ui->seek_changed ? ui->seek_value : (float)player->current_time;
         if (max_seek > 0.0f) {
-            if (seek_value < 0.0f) {
-                seek_value = 0.0f;
-            }
-            if (seek_value > max_seek) {
-                seek_value = max_seek;
-            }
-
+            seek_value = (float)clamp_value((double)seek_value, 0.0, (double)max_seek);
             if (ImGui::SliderFloat("##seek", &seek_value, 0.0f, max_seek, "")) {
                 ui->seek_changed = 1;
                 ui->seek_value = seek_value;
@@ -229,17 +274,24 @@ void ui_render(UIState* ui, Player* player) {
             ui->seek_changed = 0;
         }
 
+        ImGui::SameLine();
+        ImGui::SetNextItemWidth(140.0f);
         float volume = (float)player->volume;
-        if (ImGui::SliderFloat("Volume", &volume, 0.0f, 1.0f, "%.2f")) {
+        if (ImGui::SliderFloat("Vol", &volume, 0.0f, 1.0f, "%.2f")) {
             player_set_volume(player, (double)volume);
         }
 
+        ImGui::SameLine();
+        ImGui::SetNextItemWidth(140.0f);
         float speed = (float)player_get_playback_speed(player);
         if (ImGui::SliderFloat("Speed", &speed, 0.25f, 2.0f, "%.2fx")) {
             player_set_playback_speed(player, (double)speed);
         }
+
+        ImGui::TextUnformatted("Space Play/Pause  Left/Right Seek  Up/Down Volume");
     }
     ImGui::End();
+    ImGui::PopStyleVar(4);
 
     ImGui::Render();
 }
@@ -257,7 +309,51 @@ void ui_process_event(void* event) {
         return;
     }
 
-    ImGui_ImplSDL3_ProcessEvent((const SDL_Event*)event);
+    const SDL_Event* sdl_event = (const SDL_Event*)event;
+    ImGui_ImplSDL3_ProcessEvent(sdl_event);
+
+    if (!g_ui_runtime.player) {
+        return;
+    }
+    if (sdl_event->type != SDL_EVENT_KEY_DOWN || sdl_event->key.repeat) {
+        return;
+    }
+
+    ImGuiIO& io = ImGui::GetIO();
+    if (io.WantCaptureKeyboard) {
+        return;
+    }
+    if (!player_has_media_loaded(g_ui_runtime.player)) {
+        return;
+    }
+
+    if (sdl_event->key.key == SDLK_SPACE) {
+        (void)player_command(g_ui_runtime.player, PLAYER_COMMAND_TOGGLE_PLAY_PAUSE);
+        return;
+    }
+
+    if (sdl_event->key.key == SDLK_LEFT || sdl_event->key.key == SDLK_RIGHT) {
+        double step = (sdl_event->key.mod & SDL_KMOD_SHIFT) ? 10.0 : 5.0;
+        if (sdl_event->key.key == SDLK_LEFT) {
+            step = -step;
+        }
+        double target = g_ui_runtime.player->current_time + step;
+        if (g_ui_runtime.player->duration > 0.0) {
+            target = clamp_value(target, 0.0, g_ui_runtime.player->duration);
+        } else if (target < 0.0) {
+            target = 0.0;
+        }
+        player_seek(g_ui_runtime.player, target);
+        return;
+    }
+
+    if (sdl_event->key.key == SDLK_UP || sdl_event->key.key == SDLK_DOWN) {
+        double step = (sdl_event->key.mod & SDL_KMOD_SHIFT) ? 0.10 : 0.05;
+        if (sdl_event->key.key == SDLK_DOWN) {
+            step = -step;
+        }
+        player_set_volume(g_ui_runtime.player, g_ui_runtime.player->volume + step);
+    }
 }
 
 int ui_take_selected_file(char* path, size_t path_size) {

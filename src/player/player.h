@@ -17,9 +17,17 @@ typedef enum {
     PLAYER_STATE_BUFFERING,
 } PlayerState;
 
+typedef enum {
+    PLAYER_COMMAND_PLAY,
+    PLAYER_COMMAND_PAUSE,
+    PLAYER_COMMAND_STOP,
+    PLAYER_COMMAND_TOGGLE_PLAY_PAUSE,
+} PlayerCommand;
+
 typedef struct {
     char* filepath;
     PlayerState state;
+    SDL_AtomicInt state_atomic;
     double current_time;
     double duration;
     double volume;
@@ -29,7 +37,8 @@ typedef struct {
     int eof;
     int seek_pending;
     double seek_target;
-    SDL_Mutex* decode_mutex;
+    SDL_Mutex* video_decode_mutex;
+    SDL_Mutex* audio_decode_mutex;
     Demuxer demuxer;
     VideoDecoder decoder;
     AudioDecoder audio_decoder;
@@ -39,6 +48,9 @@ typedef struct {
 int player_init(Player* player);
 void player_destroy(Player* player);
 int player_open(Player* player, const char* filepath);
+int player_command(Player* player, PlayerCommand command);
+PlayerState player_get_state(Player* player);
+int player_has_media_loaded(Player* player);
 void player_play(Player* player);
 void player_pause(Player* player);
 void player_stop(Player* player);

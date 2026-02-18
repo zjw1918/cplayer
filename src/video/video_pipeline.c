@@ -80,7 +80,7 @@ static int decode_thread_main(void* userdata) {
             break;
         }
 
-        if (pipeline->player->state != PLAYER_STATE_PLAYING) {
+        if (player_get_state(pipeline->player) != PLAYER_STATE_PLAYING) {
             SDL_Delay(2);
             continue;
         }
@@ -101,7 +101,13 @@ static int decode_thread_main(void* userdata) {
 
         SDL_LockMutex(pipeline->queue_mutex);
         if (pipeline->decode_running) {
-            if (queue_push_locked(pipeline, data, linesize, pipeline->player->width, pipeline->player->height, pts) != 0) {
+            if (!pipeline->pts_offset_valid) {
+                pipeline->pts_offset = pts - pipeline->expected_start_pts;
+                pipeline->pts_offset_valid = 1;
+            }
+
+            double adjusted_pts = pts - pipeline->pts_offset;
+            if (queue_push_locked(pipeline, data, linesize, pipeline->player->width, pipeline->player->height, adjusted_pts) != 0) {
                 SDL_UnlockMutex(pipeline->queue_mutex);
                 SDL_Delay(1);
                 continue;
@@ -122,6 +128,7 @@ int video_pipeline_init(VideoPipeline* pipeline, Player* player) {
     memset(pipeline, 0, sizeof(VideoPipeline));
     pipeline->player = player;
     pipeline->clock_base_pts = -1.0;
+    pipeline->expected_start_pts = player->current_time;
 
     int width = player->width;
     int height = player->height;
@@ -211,6 +218,9 @@ void video_pipeline_reset(VideoPipeline* pipeline) {
     pipeline->pending_pts = 0.0;
     pipeline->clock_base_pts = -1.0;
     pipeline->clock_base_time_ns = 0;
+    pipeline->expected_start_pts = pipeline->player ? pipeline->player->current_time : 0.0;
+    pipeline->pts_offset_valid = 0;
+    pipeline->pts_offset = 0.0;
     SDL_BroadcastCondition(pipeline->can_push);
     SDL_UnlockMutex(pipeline->queue_mutex);
 }
@@ -248,6 +258,9 @@ void video_pipeline_destroy(VideoPipeline* pipeline) {
     pipeline->have_pending_upload = 0;
     pipeline->clock_base_pts = -1.0;
     pipeline->clock_base_time_ns = 0;
+    pipeline->expected_start_pts = 0.0;
+    pipeline->pts_offset_valid = 0;
+    pipeline->pts_offset = 0.0;
 }
 
 int video_pipeline_get_frame_for_render(VideoPipeline* pipeline, double master_clock, uint8_t** data, int* width, int* height, int* linesize) {
