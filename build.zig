@@ -26,6 +26,7 @@ pub fn build(b: *std.Build) void {
     exe.addIncludePath(b.path("src"));
     exe.addSystemIncludePath(.{ .cwd_relative = "/opt/homebrew/include" });
     exe.linkSystemLibrary("SDL3");
+    exe.linkSystemLibrary("vulkan");
 
     b.installArtifact(exe);
 

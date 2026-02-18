@@ -4,8 +4,11 @@
 #include <SDL3/SDL.h>
 #include <vulkan/vulkan.h>
 
+#define MAX_FRAMES_IN_FLIGHT 2
+
 typedef struct {
     SDL_Window* window;
+    VkInstance instance;
     VkSurfaceKHR surface;
     VkPhysicalDevice gpu;
     VkDevice device;
@@ -14,6 +17,10 @@ typedef struct {
     VkSwapchainKHR swapchain;
     VkFormat swapchain_format;
     VkExtent2D swapchain_extent;
+    VkImage* swapchain_images;
+    uint32_t swapchain_image_count;
+    VkImageView* swapchain_image_views;
+    VkRenderPass render_pass;
     VkFramebuffer* framebuffers;
     VkCommandPool command_pool;
     VkCommandBuffer* command_buffers;
