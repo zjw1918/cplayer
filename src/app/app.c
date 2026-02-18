@@ -520,6 +520,11 @@ int app_poll_events(App* app) {
     return 1;
 }
 
+void app_set_render_callback(App* app, void (*callback)(void*), void* userdata) {
+    app->render_callback = callback;
+    app->render_userdata = userdata;
+}
+
 void app_present(App* app) {
     uint32_t image_index;
     VkResult result = vkAcquireNextImageKHR(app->device, app->swapchain, UINT64_MAX,
@@ -549,6 +554,10 @@ void app_present(App* app) {
     render_pass_info.pClearValues = &clear_color;
 
     vkCmdBeginRenderPass(app->command_buffers[app->current_frame], &render_pass_info, VK_SUBPASS_CONTENTS_INLINE);
+    
+    if (app->render_callback) {
+        app->render_callback(app->render_userdata);
+    }
     
     vkCmdEndRenderPass(app->command_buffers[app->current_frame]);
 

@@ -19,6 +19,9 @@ int player_open(Player* player, const char* filepath) {
     if (player->filepath) free(player->filepath);
     player->filepath = strdup(filepath);
 
+    printf("Opening video: %s\n", filepath);
+    fflush(stdout);
+
     if (video_decoder_init(&player->decoder, filepath) != 0) {
         fprintf(stderr, "Failed to init video decoder\n");
         return -1;

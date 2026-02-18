@@ -11,7 +11,15 @@ static Player g_player;
 static UIState g_ui;
 static Renderer g_renderer;
 
+static void render_video(void* userdata) {
+    Renderer* ren = (Renderer*)userdata;
+    renderer_render(ren);
+}
+
 int main(int argc, char* argv[]) {
+    setbuf(stdout, NULL);
+    setbuf(stderr, NULL);
+    
     App app;
     if (app_init(&app, "CPlayer - Vulkan Video Player", 1280, 720) != 0) {
         printf("Failed to init app\n");
@@ -20,6 +28,8 @@ int main(int argc, char* argv[]) {
 
     renderer_init(&g_renderer, &app);
     player_init(&g_player);
+
+    app_set_render_callback(&app, render_video, &g_renderer);
 
     if (argc > 1) {
         if (player_open(&g_player, argv[1]) == 0) {
@@ -45,7 +55,6 @@ int main(int argc, char* argv[]) {
 
         ui_new_frame();
         ui_render(&g_ui, &g_player);
-        renderer_render(&g_renderer);
         app_present(&app);
         SDL_Delay(16);
     }

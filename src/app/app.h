@@ -31,7 +31,11 @@ typedef struct {
     int width;
     int height;
     int running;
+    void (*render_callback)(void*);
+    void* render_userdata;
 } App;
+
+void app_set_render_callback(App* app, void (*callback)(void*), void* userdata);
 
 int app_init(App* app, const char* title, int width, int height);
 void app_destroy(App* app);
