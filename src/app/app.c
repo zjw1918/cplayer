@@ -51,12 +51,11 @@ static int create_instance(App* app) {
         .applicationVersion = VK_MAKE_VERSION(1, 0, 0),
         .pEngineName = "No Engine",
         .engineVersion = VK_MAKE_VERSION(1, 0, 0),
-        .apiVersion = VK_API_VERSION_1_0,
+        .apiVersion = VK_API_VERSION_1_3,
     };
 
     uint32_t sdl_ext_count = 0;
     const char* const* sdl_extensions = SDL_Vulkan_GetInstanceExtensions(&sdl_ext_count);
-    printf("SDL Vulkan extensions: %u\n", sdl_ext_count);
 
     VkInstanceCreateInfo create_info = {
         .sType = VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO,
@@ -65,19 +64,10 @@ static int create_instance(App* app) {
         .ppEnabledExtensionNames = sdl_extensions,
         .enabledLayerCount = 0,
         .ppEnabledLayerNames = NULL,
+        .flags = VK_INSTANCE_CREATE_ENUMERATE_PORTABILITY_BIT_KHR,
     };
 
     VkResult result = vkCreateInstance(&create_info, NULL, &app->instance);
-    printf("vkCreateInstance result: %d\n", result);
-    if (result != VK_SUCCESS) {
-        if (result == VK_ERROR_INCOMPATIBLE_DRIVER) {
-            fprintf(stderr, "VK_ERROR_INCOMPATIBLE_DRIVER\n");
-        } else if (result == VK_ERROR_EXTENSION_NOT_PRESENT) {
-            fprintf(stderr, "VK_ERROR_EXTENSION_NOT_PRESENT\n");
-        } else {
-            fprintf(stderr, "Unknown Vulkan error: %d\n", result);
-        }
-    }
     return result == VK_SUCCESS ? 0 : -1;
 }
 
@@ -150,13 +140,17 @@ static int create_logical_device(App* app) {
 
     VkPhysicalDeviceFeatures device_features = {};
 
+    const char* device_extensions[] = {
+        VK_KHR_SWAPCHAIN_EXTENSION_NAME,
+    };
+
     VkDeviceCreateInfo device_create_info = {
         .sType = VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO,
         .queueCreateInfoCount = 1,
         .pQueueCreateInfos = &queue_create_info,
         .pEnabledFeatures = &device_features,
-        .enabledExtensionCount = 0,
-        .ppEnabledExtensionNames = NULL,
+        .enabledExtensionCount = 1,
+        .ppEnabledExtensionNames = device_extensions,
     };
 
     if (vkCreateDevice(app->gpu, &device_create_info, NULL, &app->device) != VK_SUCCESS) {
