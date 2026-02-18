@@ -27,6 +27,11 @@ pub fn build(b: *std.Build) void {
     exe.addSystemIncludePath(.{ .cwd_relative = "/opt/homebrew/include" });
     exe.linkSystemLibrary("SDL3");
     exe.linkSystemLibrary("vulkan");
+    exe.linkSystemLibrary("avformat");
+    exe.linkSystemLibrary("avcodec");
+    exe.linkSystemLibrary("swscale");
+    exe.linkSystemLibrary("swresample");
+    exe.linkSystemLibrary("avutil");
 
     b.installArtifact(exe);
 

@@ -5,6 +5,7 @@
 #include <libavcodec/avcodec.h>
 #include <libswscale/swscale.h>
 #include <libavutil/imgutils.h>
+#include <stdint.h>
 
 typedef struct {
     AVFormatContext* fmt_ctx;
@@ -16,6 +17,9 @@ typedef struct {
     int width;
     int height;
     double pts;
+    int eof;
+    uint8_t* temp_data[4];
+    int temp_linesize[4];
 } VideoDecoder;
 
 int video_decoder_init(VideoDecoder* dec, const char* filepath);
