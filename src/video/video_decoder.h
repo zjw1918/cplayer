@@ -7,10 +7,11 @@
 #include <libavutil/imgutils.h>
 #include <stdint.h>
 
+struct Demuxer;
+
 typedef struct {
-    AVFormatContext* fmt_ctx;
     AVCodecContext* codec_ctx;
-    int video_stream_index;
+    AVStream* stream;
     struct SwsContext* sws_ctx;
     AVPacket* packet;
     AVFrame* frame;
@@ -18,14 +19,15 @@ typedef struct {
     int height;
     double pts;
     int eof;
+    int sent_eof;
     uint8_t* temp_data[4];
     int temp_linesize[4];
     uint8_t* buffer;
 } VideoDecoder;
 
-int video_decoder_init(VideoDecoder* dec, const char* filepath);
+int video_decoder_init(VideoDecoder* dec, AVStream* stream);
 void video_decoder_destroy(VideoDecoder* dec);
-int video_decoder_decode_frame(VideoDecoder* dec);
+int video_decoder_decode_frame(VideoDecoder* dec, struct Demuxer* demuxer);
 int video_decoder_get_image(VideoDecoder* dec, uint8_t** data, int* linesize);
 
 #endif

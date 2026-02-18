@@ -2,6 +2,7 @@
 #define CPLAYER_PLAYER_H
 
 #include <stdint.h>
+#include "demuxer.h"
 #include "video/video_decoder.h"
 #include "audio/audio_decoder.h"
 
@@ -23,6 +24,7 @@ typedef struct {
     int eof;
     int seek_pending;
     double seek_target;
+    Demuxer demuxer;
     VideoDecoder decoder;
     AudioDecoder audio_decoder;
     int has_audio;

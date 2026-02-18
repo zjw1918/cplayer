@@ -3,6 +3,17 @@
 #include <stdlib.h>
 #include <string.h>
 
+static void player_close_media(Player* player) {
+    video_decoder_destroy(&player->decoder);
+    if (player->has_audio) {
+        audio_decoder_destroy(&player->audio_decoder);
+    }
+    demuxer_close(&player->demuxer);
+    player->has_audio = 0;
+    player->width = 0;
+    player->height = 0;
+}
+
 int player_init(Player* player) {
     memset(player, 0, sizeof(Player));
     player->state = PLAYER_STATE_STOPPED;
@@ -11,44 +22,82 @@ int player_init(Player* player) {
 }
 
 void player_destroy(Player* player) {
-    if (player->filepath) free(player->filepath);
-    video_decoder_destroy(&player->decoder);
-    if (player->has_audio) {
-        audio_decoder_destroy(&player->audio_decoder);
+    if (!player) {
+        return;
+    }
+
+    player_close_media(player);
+
+    if (player->filepath) {
+        free(player->filepath);
+        player->filepath = NULL;
     }
 }
 
 int player_open(Player* player, const char* filepath) {
-    if (player->filepath) free(player->filepath);
+    if (!player || !filepath) {
+        return -1;
+    }
+
+    player_close_media(player);
+
+    if (player->filepath) {
+        free(player->filepath);
+        player->filepath = NULL;
+    }
+
     player->filepath = strdup(filepath);
+    if (!player->filepath) {
+        return -1;
+    }
 
     printf("Opening video: %s\n", filepath);
     fflush(stdout);
 
-    if (video_decoder_init(&player->decoder, filepath) != 0) {
+    if (demuxer_open(&player->demuxer, filepath) != 0) {
+        fprintf(stderr, "Failed to open demuxer\n");
+        goto fail;
+    }
+
+    if (video_decoder_init(&player->decoder, player->demuxer.video_stream) != 0) {
         fprintf(stderr, "Failed to init video decoder\n");
-        return -1;
+        goto fail;
     }
 
     player->width = player->decoder.width;
     player->height = player->decoder.height;
 
-    if (audio_decoder_init(&player->audio_decoder, filepath) == 0) {
+    if (player->demuxer.audio_stream && audio_decoder_init(&player->audio_decoder, player->demuxer.audio_stream) == 0) {
         player->has_audio = 1;
-        printf("Audio stream found: %d channels, %d Hz\n", 
+        printf("Audio stream found: %d channels, %d Hz\n",
                player->audio_decoder.channels, player->audio_decoder.sample_rate);
     } else {
         player->has_audio = 0;
-        printf("No audio stream available\n");
+        if (player->demuxer.audio_stream) {
+            fprintf(stderr, "Audio stream available but decoder init failed\n");
+        } else {
+            printf("No audio stream available\n");
+        }
+    }
+
+    if (demuxer_start(&player->demuxer) != 0) {
+        fprintf(stderr, "Failed to start demuxer thread\n");
+        goto fail;
     }
 
     player->state = PLAYER_STATE_STOPPED;
     player->current_time = 0;
     player->duration = 0;
     player->eof = 0;
+    player->seek_pending = 0;
+    player->seek_target = 0.0;
 
     printf("Player opened: %s (%dx%d)\n", filepath, player->width, player->height);
     return 0;
+
+fail:
+    player_close_media(player);
+    return -1;
 }
 
 void player_play(Player* player) {
@@ -78,8 +127,10 @@ double player_get_time(Player* player) {
 }
 
 int player_decode_frame(Player* player) {
-    if (player->state != PLAYER_STATE_PLAYING) return -1;
-    return video_decoder_decode_frame(&player->decoder);
+    if (player->state != PLAYER_STATE_PLAYING) {
+        return -1;
+    }
+    return video_decoder_decode_frame(&player->decoder, &player->demuxer);
 }
 
 int player_get_video_frame(Player* player, uint8_t** data, int* linesize) {
@@ -95,27 +146,39 @@ int player_has_audio(Player* player) {
 }
 
 int player_get_audio_sample_rate(Player* player) {
-    if (!player->has_audio) return 0;
+    if (!player->has_audio) {
+        return 0;
+    }
     return player->audio_decoder.sample_rate;
 }
 
 int player_get_audio_channels(Player* player) {
-    if (!player->has_audio) return 0;
+    if (!player->has_audio) {
+        return 0;
+    }
     return player->audio_decoder.channels;
 }
 
 int player_decode_audio(Player* player) {
-    if (!player->has_audio) return -1;
-    if (player->state != PLAYER_STATE_PLAYING) return -1;
-    return audio_decoder_decode_frame(&player->audio_decoder);
+    if (!player->has_audio) {
+        return -1;
+    }
+    if (player->state != PLAYER_STATE_PLAYING) {
+        return -1;
+    }
+    return audio_decoder_decode_frame(&player->audio_decoder, &player->demuxer);
 }
 
 int player_get_audio_samples(Player* player, uint8_t** data, int* nb_samples) {
-    if (!player->has_audio) return -1;
+    if (!player->has_audio) {
+        return -1;
+    }
     return audio_decoder_get_samples(&player->audio_decoder, data, nb_samples);
 }
 
 double player_get_audio_pts(Player* player) {
-    if (!player->has_audio) return 0.0;
+    if (!player->has_audio) {
+        return 0.0;
+    }
     return player->audio_decoder.pts;
 }
