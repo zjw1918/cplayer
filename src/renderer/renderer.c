@@ -625,19 +625,51 @@ void renderer_render(Renderer* ren) {
     App* app = ren->app;
     VkCommandBuffer cmd = app->command_buffers[app->current_frame];
 
+    float surface_width = (float)app->swapchain_extent.width;
+    float surface_height = (float)app->swapchain_extent.height;
+    float video_width = (float)ren->video_width;
+    float video_height = (float)ren->video_height;
+
+    float viewport_x = 0.0f;
+    float viewport_y = 0.0f;
+    float viewport_width = surface_width;
+    float viewport_height = surface_height;
+
+    if (surface_width > 0.0f && surface_height > 0.0f && video_width > 0.0f && video_height > 0.0f) {
+        float surface_aspect = surface_width / surface_height;
+        float video_aspect = video_width / video_height;
+
+        if (surface_aspect > video_aspect) {
+            viewport_height = surface_height;
+            viewport_width = viewport_height * video_aspect;
+            viewport_x = (surface_width - viewport_width) * 0.5f;
+            viewport_y = 0.0f;
+        } else {
+            viewport_width = surface_width;
+            viewport_height = viewport_width / video_aspect;
+            viewport_x = 0.0f;
+            viewport_y = (surface_height - viewport_height) * 0.5f;
+        }
+    }
+
     VkViewport viewport = {
-        .x = 0,
-        .y = 0,
-        .width = (float)app->swapchain_extent.width,
-        .height = (float)app->swapchain_extent.height,
+        .x = viewport_x,
+        .y = viewport_y,
+        .width = viewport_width,
+        .height = viewport_height,
         .minDepth = 0,
         .maxDepth = 1,
     };
     vkCmdSetViewport(cmd, 0, 1, &viewport);
 
+    int32_t scissor_x = (int32_t)viewport_x;
+    int32_t scissor_y = (int32_t)viewport_y;
+    uint32_t scissor_width = (uint32_t)(viewport_width > 1.0f ? viewport_width : 1.0f);
+    uint32_t scissor_height = (uint32_t)(viewport_height > 1.0f ? viewport_height : 1.0f);
+
     VkRect2D scissor = {
-        .offset = {0, 0},
-        .extent = app->swapchain_extent,
+        .offset = {scissor_x, scissor_y},
+        .extent = {scissor_width, scissor_height},
     };
     vkCmdSetScissor(cmd, 0, 1, &scissor);
 

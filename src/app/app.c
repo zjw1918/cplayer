@@ -663,7 +663,7 @@ void app_present(App* app) {
         },
     };
 
-    VkClearValue clear_color = {{{0.0f, 0.5f, 0.0f, 1.0f}}};
+    VkClearValue clear_color = {{{0.0f, 0.0f, 0.0f, 1.0f}}};
     render_pass_info.clearValueCount = 1;
     render_pass_info.pClearValues = &clear_color;
 
