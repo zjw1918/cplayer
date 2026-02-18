@@ -39,6 +39,7 @@ int demuxer_open(Demuxer* demuxer, const char* filepath);
 int demuxer_start(Demuxer* demuxer);
 void demuxer_stop(Demuxer* demuxer);
 void demuxer_close(Demuxer* demuxer);
+int demuxer_seek(Demuxer* demuxer, double time_seconds);
 int demuxer_pop_video_packet(Demuxer* demuxer, AVPacket* out_packet);
 int demuxer_pop_audio_packet(Demuxer* demuxer, AVPacket* out_packet);
 int demuxer_is_eof(Demuxer* demuxer);

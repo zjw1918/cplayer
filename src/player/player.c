@@ -16,6 +16,10 @@ static void player_close_media(Player* player) {
 
 int player_init(Player* player) {
     memset(player, 0, sizeof(Player));
+    player->decode_mutex = SDL_CreateMutex();
+    if (!player->decode_mutex) {
+        return -1;
+    }
     player->state = PLAYER_STATE_STOPPED;
     player->volume = 1.0;
     return 0;
@@ -31,6 +35,11 @@ void player_destroy(Player* player) {
     if (player->filepath) {
         free(player->filepath);
         player->filepath = NULL;
+    }
+
+    if (player->decode_mutex) {
+        SDL_DestroyMutex(player->decode_mutex);
+        player->decode_mutex = NULL;
     }
 }
 
@@ -114,8 +123,49 @@ void player_stop(Player* player) {
 }
 
 void player_seek(Player* player, double time) {
+    if (!player) {
+        return;
+    }
+
+    if (time < 0.0) {
+        time = 0.0;
+    }
+
     player->seek_pending = 1;
     player->seek_target = time;
+}
+
+int player_apply_seek(Player* player) {
+    if (!player || !player->seek_pending) {
+        return 0;
+    }
+
+    if (player->decode_mutex) {
+        SDL_LockMutex(player->decode_mutex);
+    }
+
+    double target = player->seek_target;
+    int result = -1;
+    if (demuxer_seek(&player->demuxer, target) == 0) {
+        video_decoder_flush(&player->decoder);
+        player->decoder.pts = target;
+        if (player->has_audio) {
+            audio_decoder_flush(&player->audio_decoder);
+            player->audio_decoder.pts = target;
+        }
+        player->current_time = target;
+        player->eof = 0;
+        player->seek_pending = 0;
+        result = 0;
+    } else {
+        player->seek_pending = 0;
+    }
+
+    if (player->decode_mutex) {
+        SDL_UnlockMutex(player->decode_mutex);
+    }
+
+    return result;
 }
 
 void player_set_volume(Player* player, double volume) {
@@ -130,7 +180,15 @@ int player_decode_frame(Player* player) {
     if (player->state != PLAYER_STATE_PLAYING) {
         return -1;
     }
-    return video_decoder_decode_frame(&player->decoder, &player->demuxer);
+
+    if (player->decode_mutex) {
+        SDL_LockMutex(player->decode_mutex);
+    }
+    int ret = video_decoder_decode_frame(&player->decoder, &player->demuxer);
+    if (player->decode_mutex) {
+        SDL_UnlockMutex(player->decode_mutex);
+    }
+    return ret;
 }
 
 int player_get_video_frame(Player* player, uint8_t** data, int* linesize) {
@@ -166,7 +224,14 @@ int player_decode_audio(Player* player) {
     if (player->state != PLAYER_STATE_PLAYING) {
         return -1;
     }
-    return audio_decoder_decode_frame(&player->audio_decoder, &player->demuxer);
+    if (player->decode_mutex) {
+        SDL_LockMutex(player->decode_mutex);
+    }
+    int ret = audio_decoder_decode_frame(&player->audio_decoder, &player->demuxer);
+    if (player->decode_mutex) {
+        SDL_UnlockMutex(player->decode_mutex);
+    }
+    return ret;
 }
 
 int player_get_audio_samples(Player* player, uint8_t** data, int* nb_samples) {

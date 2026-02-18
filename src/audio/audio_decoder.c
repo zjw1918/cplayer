@@ -143,6 +143,22 @@ void audio_decoder_destroy(AudioDecoder* dec) {
     dec->sent_eof = 0;
 }
 
+void audio_decoder_flush(AudioDecoder* dec) {
+    if (!dec || !dec->codec_ctx) {
+        return;
+    }
+
+    avcodec_flush_buffers(dec->codec_ctx);
+    if (dec->packet) {
+        av_packet_unref(dec->packet);
+    }
+    if (dec->frame) {
+        av_frame_unref(dec->frame);
+    }
+    dec->eof = 0;
+    dec->sent_eof = 0;
+}
+
 int audio_decoder_decode_frame(AudioDecoder* dec, struct Demuxer* demuxer) {
     if (!dec || !dec->codec_ctx || !dec->frame || !dec->packet || !dec->stream || !demuxer) {
         return -1;

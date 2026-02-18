@@ -194,6 +194,26 @@ void video_pipeline_stop(VideoPipeline* pipeline) {
     pipeline->decode_thread = NULL;
 }
 
+void video_pipeline_reset(VideoPipeline* pipeline) {
+    if (!pipeline || !pipeline->queue_mutex) {
+        return;
+    }
+
+    SDL_LockMutex(pipeline->queue_mutex);
+    pipeline->head = 0;
+    pipeline->tail = 0;
+    pipeline->count = 0;
+    pipeline->have_pending_upload = 0;
+    pipeline->pending_width = 0;
+    pipeline->pending_height = 0;
+    pipeline->pending_linesize = 0;
+    pipeline->pending_pts = 0.0;
+    pipeline->clock_base_pts = -1.0;
+    pipeline->clock_base_time_ns = 0;
+    SDL_BroadcastCondition(pipeline->can_push);
+    SDL_UnlockMutex(pipeline->queue_mutex);
+}
+
 void video_pipeline_destroy(VideoPipeline* pipeline) {
     video_pipeline_stop(pipeline);
 

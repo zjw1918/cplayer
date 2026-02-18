@@ -40,7 +40,12 @@ int main(int argc, char* argv[]) {
         return 1;
     }
 
-    player_init(&g_player);
+    if (player_init(&g_player) != 0) {
+        fprintf(stderr, "Failed to init player\n");
+        renderer_destroy(&g_renderer);
+        app_destroy(&app);
+        return 1;
+    }
     app_set_render_callback(&app, render_video, &g_renderer);
 
     if (argc > 1) {
@@ -77,6 +82,19 @@ int main(int argc, char* argv[]) {
         app_poll_events(&app);
         if (!app.running) {
             break;
+        }
+
+        if (g_player.seek_pending) {
+            if (player_apply_seek(&g_player) == 0) {
+                if (audio_output_initialized) {
+                    audio_output_reset(&g_audio_output);
+                }
+                if (video_pipeline_initialized) {
+                    video_pipeline_reset(&g_video_pipeline);
+                }
+            } else {
+                SDL_Delay(2);
+            }
         }
 
         if (g_player.state == PLAYER_STATE_PLAYING && video_pipeline_initialized) {

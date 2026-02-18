@@ -14,6 +14,7 @@ typedef struct {
     SDL_Thread* decode_thread;
     int decode_running;
 
+    int sample_rate;
     int bytes_per_frame;
     uint8_t* ring_data;
     size_t ring_size;
@@ -29,6 +30,7 @@ typedef struct {
 
 int audio_output_init(AudioOutput* output, Player* player);
 int audio_output_start(AudioOutput* output);
+void audio_output_reset(AudioOutput* output);
 void audio_output_destroy(AudioOutput* output);
 int audio_output_get_master_clock(AudioOutput* output, double* out_clock);
 

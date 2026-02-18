@@ -25,6 +25,7 @@ typedef struct {
 
 int audio_decoder_init(AudioDecoder* dec, AVStream* stream);
 void audio_decoder_destroy(AudioDecoder* dec);
+void audio_decoder_flush(AudioDecoder* dec);
 int audio_decoder_decode_frame(AudioDecoder* dec, struct Demuxer* demuxer);
 int audio_decoder_get_samples(AudioDecoder* dec, uint8_t** data, int* nb_samples);
 

@@ -202,8 +202,16 @@ static int create_swapchain(App* app) {
     };
 
     if (extent.width == UINT32_MAX) {
-        extent.width = app->width;
-        extent.height = app->height;
+        int pixel_width = 0;
+        int pixel_height = 0;
+        SDL_GetWindowSizeInPixels(app->window, &pixel_width, &pixel_height);
+        if (pixel_width <= 0 || pixel_height <= 0) {
+            free(formats);
+            free(present_modes);
+            return -1;
+        }
+        extent.width = (uint32_t)pixel_width;
+        extent.height = (uint32_t)pixel_height;
     }
 
     uint32_t image_count = capabilities.minImageCount + 1;
@@ -390,6 +398,103 @@ static int create_sync_objects(App* app) {
     return 0;
 }
 
+static void destroy_swapchain_resources(App* app) {
+    if (app->framebuffers) {
+        for (uint32_t i = 0; i < app->swapchain_image_count; i++) {
+            vkDestroyFramebuffer(app->device, app->framebuffers[i], NULL);
+        }
+        free(app->framebuffers);
+        app->framebuffers = NULL;
+    }
+
+    if (app->command_buffers && app->command_pool && app->swapchain_image_count > 0) {
+        vkFreeCommandBuffers(app->device, app->command_pool, app->swapchain_image_count, app->command_buffers);
+        free(app->command_buffers);
+        app->command_buffers = NULL;
+    }
+
+    if (app->image_available_semaphores || app->render_finished_semaphores || app->in_flight_fences) {
+        for (uint32_t i = 0; i < app->swapchain_image_count; i++) {
+            if (app->image_available_semaphores) {
+                vkDestroySemaphore(app->device, app->image_available_semaphores[i], NULL);
+            }
+            if (app->render_finished_semaphores) {
+                vkDestroySemaphore(app->device, app->render_finished_semaphores[i], NULL);
+            }
+            if (app->in_flight_fences) {
+                vkDestroyFence(app->device, app->in_flight_fences[i], NULL);
+            }
+        }
+    }
+
+    if (app->image_available_semaphores) {
+        free(app->image_available_semaphores);
+        app->image_available_semaphores = NULL;
+    }
+    if (app->render_finished_semaphores) {
+        free(app->render_finished_semaphores);
+        app->render_finished_semaphores = NULL;
+    }
+    if (app->in_flight_fences) {
+        free(app->in_flight_fences);
+        app->in_flight_fences = NULL;
+    }
+
+    if (app->swapchain_image_views) {
+        for (uint32_t i = 0; i < app->swapchain_image_count; i++) {
+            vkDestroyImageView(app->device, app->swapchain_image_views[i], NULL);
+        }
+        free(app->swapchain_image_views);
+        app->swapchain_image_views = NULL;
+    }
+
+    if (app->swapchain_images) {
+        free(app->swapchain_images);
+        app->swapchain_images = NULL;
+    }
+
+    if (app->swapchain) {
+        vkDestroySwapchainKHR(app->device, app->swapchain, NULL);
+        app->swapchain = VK_NULL_HANDLE;
+    }
+
+    app->swapchain_image_count = 0;
+    app->current_frame = 0;
+}
+
+static int recreate_swapchain(App* app) {
+    if (!app || !app->device) {
+        return -1;
+    }
+
+    int pixel_width = 0;
+    int pixel_height = 0;
+    SDL_GetWindowSizeInPixels(app->window, &pixel_width, &pixel_height);
+    if (pixel_width <= 0 || pixel_height <= 0) {
+        return 1;
+    }
+
+    vkDeviceWaitIdle(app->device);
+    destroy_swapchain_resources(app);
+
+    if (create_swapchain(app) != 0) {
+        return -1;
+    }
+    if (create_framebuffers(app) != 0) {
+        return -1;
+    }
+    if (create_command_buffers(app) != 0) {
+        return -1;
+    }
+    if (create_sync_objects(app) != 0) {
+        return -1;
+    }
+
+    app->swapchain_needs_recreate = 0;
+    app->current_frame = 0;
+    return 0;
+}
+
 int app_init(App* app, const char* title, int width, int height) {
     memset(app, 0, sizeof(App));
 
@@ -409,6 +514,7 @@ int app_init(App* app, const char* title, int width, int height) {
     }
 
     SDL_ShowWindow(app->window);
+    SDL_GetWindowSizeInPixels(app->window, &app->width, &app->height);
 
     if (create_instance(app) != 0) {
         fprintf(stderr, "failed to create instance!\n");
@@ -470,32 +576,13 @@ void app_destroy(App* app) {
         vkDeviceWaitIdle(app->device);
     }
 
-    for (uint32_t i = 0; i < app->swapchain_image_count; i++) {
-        if (app->image_available_semaphores) vkDestroySemaphore(app->device, app->image_available_semaphores[i], NULL);
-        if (app->render_finished_semaphores) vkDestroySemaphore(app->device, app->render_finished_semaphores[i], NULL);
-        if (app->in_flight_fences) vkDestroyFence(app->device, app->in_flight_fences[i], NULL);
+    if (app->device) {
+        destroy_swapchain_resources(app);
     }
 
     if (app->command_pool) vkDestroyCommandPool(app->device, app->command_pool, NULL);
 
-    if (app->framebuffers) {
-        for (uint32_t i = 0; i < app->swapchain_image_count; i++) {
-            vkDestroyFramebuffer(app->device, app->framebuffers[i], NULL);
-        }
-        free(app->framebuffers);
-    }
-
     if (app->render_pass) vkDestroyRenderPass(app->device, app->render_pass, NULL);
-
-    if (app->swapchain_image_views) {
-        for (uint32_t i = 0; i < app->swapchain_image_count; i++) {
-            vkDestroyImageView(app->device, app->swapchain_image_views[i], NULL);
-        }
-        free(app->swapchain_image_views);
-    }
-
-    if (app->swapchain_images) free(app->swapchain_images);
-    if (app->swapchain) vkDestroySwapchainKHR(app->device, app->swapchain, NULL);
     if (app->device) vkDestroyDevice(app->device, NULL);
     if (app->surface) vkDestroySurfaceKHR(app->instance, app->surface, NULL);
     if (app->instance) vkDestroyInstance(app->instance, NULL);
@@ -522,7 +609,8 @@ int app_poll_events(App* app) {
             }
         }
         if (event.type == SDL_EVENT_WINDOW_RESIZED) {
-            SDL_GetWindowSize(app->window, &app->width, &app->height);
+            SDL_GetWindowSizeInPixels(app->window, &app->width, &app->height);
+            app->swapchain_needs_recreate = 1;
         }
     }
     return 1;
@@ -534,13 +622,30 @@ void app_set_render_callback(App* app, void (*callback)(void*), void* userdata) 
 }
 
 void app_present(App* app) {
+    if (app->swapchain_needs_recreate) {
+        int recreate_result = recreate_swapchain(app);
+        if (recreate_result != 0) {
+            return;
+        }
+    }
+
+    if (app->swapchain_image_count == 0) {
+        return;
+    }
+
     vkWaitForFences(app->device, 1, &app->in_flight_fences[app->current_frame], VK_TRUE, UINT64_MAX);
 
     uint32_t image_index;
     VkResult result = vkAcquireNextImageKHR(app->device, app->swapchain, UINT64_MAX,
         app->image_available_semaphores[app->current_frame], VK_NULL_HANDLE, &image_index);
 
-    if (result == VK_ERROR_OUT_OF_DATE_KHR) {
+    if (result == VK_ERROR_OUT_OF_DATE_KHR || result == VK_SUBOPTIMAL_KHR) {
+        app->swapchain_needs_recreate = 1;
+        recreate_swapchain(app);
+        return;
+    }
+    if (result != VK_SUCCESS) {
+        printf("vkAcquireNextImageKHR failed: %d\n", result);
         return;
     }
 
@@ -603,7 +708,12 @@ void app_present(App* app) {
     present_info.pImageIndices = &image_index;
 
     result = vkQueuePresentKHR(app->graphics_queue, &present_info);
-    if (result != VK_SUCCESS && result != VK_ERROR_OUT_OF_DATE_KHR) {
+    if (result == VK_ERROR_OUT_OF_DATE_KHR || result == VK_SUBOPTIMAL_KHR) {
+        app->swapchain_needs_recreate = 1;
+        recreate_swapchain(app);
+        return;
+    }
+    if (result != VK_SUCCESS) {
         printf("vkQueuePresentKHR failed: %d\n", result);
     }
 

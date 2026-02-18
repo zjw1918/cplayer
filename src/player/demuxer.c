@@ -299,6 +299,38 @@ void demuxer_close(Demuxer* demuxer) {
     demuxer->eof = 0;
 }
 
+int demuxer_seek(Demuxer* demuxer, double time_seconds) {
+    if (!demuxer || !demuxer->fmt_ctx || !demuxer->mutex) {
+        return -1;
+    }
+
+    if (time_seconds < 0.0) {
+        time_seconds = 0.0;
+    }
+
+    demuxer_stop(demuxer);
+
+    int64_t target_ts = (int64_t)(time_seconds * (double)AV_TIME_BASE);
+    int seek_ret = avformat_seek_file(demuxer->fmt_ctx, -1, INT64_MIN, target_ts, INT64_MAX, AVSEEK_FLAG_BACKWARD);
+    if (seek_ret < 0) {
+        seek_ret = av_seek_frame(demuxer->fmt_ctx, -1, target_ts, AVSEEK_FLAG_BACKWARD);
+    }
+
+    SDL_LockMutex(demuxer->mutex);
+    packet_queue_clear(&demuxer->video_queue);
+    packet_queue_clear(&demuxer->audio_queue);
+    demuxer->stop_requested = 0;
+    demuxer->eof = 0;
+    SDL_UnlockMutex(demuxer->mutex);
+
+    if (seek_ret < 0) {
+        return -1;
+    }
+
+    avformat_flush(demuxer->fmt_ctx);
+    return demuxer_start(demuxer);
+}
+
 static int demuxer_pop_packet(Demuxer* demuxer, DemuxerPacketQueue* queue, SDL_Condition* can_read, AVPacket* out_packet) {
     if (!demuxer || !queue || !can_read || !out_packet || !demuxer->mutex) {
         return -1;

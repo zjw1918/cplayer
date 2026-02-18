@@ -27,6 +27,7 @@ typedef struct {
 
 int video_decoder_init(VideoDecoder* dec, AVStream* stream);
 void video_decoder_destroy(VideoDecoder* dec);
+void video_decoder_flush(VideoDecoder* dec);
 int video_decoder_decode_frame(VideoDecoder* dec, struct Demuxer* demuxer);
 int video_decoder_get_image(VideoDecoder* dec, uint8_t** data, int* linesize);
 

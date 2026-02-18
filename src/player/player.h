@@ -24,6 +24,7 @@ typedef struct {
     int eof;
     int seek_pending;
     double seek_target;
+    SDL_Mutex* decode_mutex;
     Demuxer demuxer;
     VideoDecoder decoder;
     AudioDecoder audio_decoder;
@@ -37,6 +38,7 @@ void player_play(Player* player);
 void player_pause(Player* player);
 void player_stop(Player* player);
 void player_seek(Player* player, double time);
+int player_apply_seek(Player* player);
 void player_set_volume(Player* player, double volume);
 double player_get_time(Player* player);
 int player_decode_frame(Player* player);

@@ -31,6 +31,7 @@ typedef struct {
     int width;
     int height;
     int running;
+    int swapchain_needs_recreate;
     void (*render_callback)(void*);
     void* render_userdata;
 } App;
