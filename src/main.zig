@@ -37,9 +37,13 @@ pub fn main() void {
     _ = ui_init();
 
     while (true) {
-        _ = app_poll_events(&app);
+        const running = app_poll_events(&app);
+        if (running == 0) break;
         ui_new_frame();
         ui_render();
         app_present(&app);
     }
+
+    app_destroy(&app);
+    std.debug.print("CPlayer closed\n", .{});
 }

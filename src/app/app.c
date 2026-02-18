@@ -503,6 +503,10 @@ int app_poll_events(App* app) {
             app->running = 0;
             return 0;
         }
+        if (event.type == SDL_EVENT_WINDOW_CLOSE_REQUESTED) {
+            app->running = 0;
+            return 0;
+        }
         if (event.type == SDL_EVENT_KEY_DOWN) {
             if (event.key.key == SDLK_ESCAPE) {
                 app->running = 0;
