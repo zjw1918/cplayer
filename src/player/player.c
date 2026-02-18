@@ -22,6 +22,7 @@ int player_init(Player* player) {
     }
     player->state = PLAYER_STATE_STOPPED;
     player->volume = 1.0;
+    player->playback_speed = 1.0;
     return 0;
 }
 
@@ -96,7 +97,11 @@ int player_open(Player* player, const char* filepath) {
 
     player->state = PLAYER_STATE_STOPPED;
     player->current_time = 0;
-    player->duration = 0;
+    if (player->demuxer.fmt_ctx && player->demuxer.fmt_ctx->duration > 0) {
+        player->duration = (double)player->demuxer.fmt_ctx->duration / (double)AV_TIME_BASE;
+    } else {
+        player->duration = 0;
+    }
     player->eof = 0;
     player->seek_pending = 0;
     player->seek_target = 0.0;
@@ -170,6 +175,30 @@ int player_apply_seek(Player* player) {
 
 void player_set_volume(Player* player, double volume) {
     player->volume = volume > 1.0 ? 1.0 : (volume < 0.0 ? 0.0 : volume);
+}
+
+void player_set_playback_speed(Player* player, double speed) {
+    if (!player) {
+        return;
+    }
+
+    if (speed < 0.25) {
+        speed = 0.25;
+    }
+    if (speed > 2.0) {
+        speed = 2.0;
+    }
+    player->playback_speed = speed;
+}
+
+double player_get_playback_speed(Player* player) {
+    if (!player) {
+        return 1.0;
+    }
+    if (player->playback_speed <= 0.0) {
+        return 1.0;
+    }
+    return player->playback_speed;
 }
 
 double player_get_time(Player* player) {

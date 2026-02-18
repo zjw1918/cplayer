@@ -3,6 +3,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include "ui/ui.h"
 
 #define MAX_FRAMES_IN_FLIGHT 2
 
@@ -594,6 +595,8 @@ void app_destroy(App* app) {
 int app_poll_events(App* app) {
     SDL_Event event;
     while (SDL_PollEvent(&event)) {
+        ui_process_event(&event);
+
         if (event.type == SDL_EVENT_QUIT) {
             app->running = 0;
             return 0;

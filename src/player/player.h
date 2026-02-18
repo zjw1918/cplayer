@@ -6,6 +6,10 @@
 #include "video/video_decoder.h"
 #include "audio/audio_decoder.h"
 
+#ifdef __cplusplus
+extern "C" {
+#endif
+
 typedef enum {
     PLAYER_STATE_STOPPED,
     PLAYER_STATE_PLAYING,
@@ -19,6 +23,7 @@ typedef struct {
     double current_time;
     double duration;
     double volume;
+    double playback_speed;
     int width;
     int height;
     int eof;
@@ -40,6 +45,8 @@ void player_stop(Player* player);
 void player_seek(Player* player, double time);
 int player_apply_seek(Player* player);
 void player_set_volume(Player* player, double volume);
+void player_set_playback_speed(Player* player, double speed);
+double player_get_playback_speed(Player* player);
 double player_get_time(Player* player);
 int player_decode_frame(Player* player);
 int player_get_video_frame(Player* player, uint8_t** data, int* linesize);
@@ -50,5 +57,9 @@ int player_get_audio_channels(Player* player);
 int player_decode_audio(Player* player);
 int player_get_audio_samples(Player* player, uint8_t** data, int* nb_samples);
 double player_get_audio_pts(Player* player);
+
+#ifdef __cplusplus
+}
+#endif
 
 #endif

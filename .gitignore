@@ -8,3 +8,5 @@ zig-out/
 *.out
 *.spv
 build/
+imgui.ini
+third_party/

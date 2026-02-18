@@ -61,6 +61,7 @@ static double fallback_video_clock(VideoPipeline* pipeline, double frame_pts) {
     }
 
     double elapsed_seconds = (double)(now_ns - pipeline->clock_base_time_ns) / 1000000000.0;
+    elapsed_seconds *= player_get_playback_speed(pipeline->player);
     return pipeline->clock_base_pts + elapsed_seconds;
 }
 

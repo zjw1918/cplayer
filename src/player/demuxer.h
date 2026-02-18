@@ -14,7 +14,7 @@ typedef struct {
     int count;
 } DemuxerPacketQueue;
 
-typedef struct {
+typedef struct Demuxer {
     AVFormatContext* fmt_ctx;
     int video_stream_index;
     int audio_stream_index;

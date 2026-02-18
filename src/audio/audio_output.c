@@ -168,6 +168,7 @@ int audio_output_init(AudioOutput* output, Player* player) {
     output->player = player;
     output->enabled = player_has_audio(player) ? 1 : 0;
     output->clock_base_pts = -1.0;
+    output->playback_speed = player_get_playback_speed(player);
 
     if (!output->enabled) {
         return 0;
@@ -234,6 +235,9 @@ int audio_output_start(AudioOutput* output) {
         return -1;
     }
 
+    SDL_SetAudioStreamGain(output->stream, (float)output->player->volume);
+    SDL_SetAudioStreamFrequencyRatio(output->stream, (float)output->playback_speed);
+
     output->decode_running = 1;
     output->decode_thread = SDL_CreateThread(audio_decode_thread_main, "audio_decode", output);
     if (!output->decode_thread) {
@@ -270,6 +274,37 @@ void audio_output_reset(AudioOutput* output) {
     SDL_UnlockMutex(output->ring_mutex);
 }
 
+void audio_output_set_volume(AudioOutput* output, double volume) {
+    if (!output || !output->enabled || !output->stream) {
+        return;
+    }
+
+    if (volume < 0.0) {
+        volume = 0.0;
+    }
+    if (volume > 1.0) {
+        volume = 1.0;
+    }
+
+    SDL_SetAudioStreamGain(output->stream, (float)volume);
+}
+
+void audio_output_set_playback_speed(AudioOutput* output, double speed) {
+    if (!output || !output->enabled || !output->stream) {
+        return;
+    }
+
+    if (speed < 0.25) {
+        speed = 0.25;
+    }
+    if (speed > 2.0) {
+        speed = 2.0;
+    }
+
+    output->playback_speed = speed;
+    SDL_SetAudioStreamFrequencyRatio(output->stream, (float)output->playback_speed);
+}
+
 void audio_output_destroy(AudioOutput* output) {
     if (output->decode_thread && output->ring_mutex) {
         SDL_LockMutex(output->ring_mutex);
@@ -283,6 +318,7 @@ void audio_output_destroy(AudioOutput* output) {
 
     output->decode_running = 0;
     output->sample_rate = 0;
+    output->playback_speed = 1.0;
 
     if (output->stream) {
         SDL_DestroyAudioStream(output->stream);
@@ -338,7 +374,7 @@ int audio_output_get_master_clock(AudioOutput* output, double* out_clock) {
     double bytes_per_second = (double)output->bytes_per_frame * (double)output->sample_rate;
     double buffered_seconds = bytes_per_second > 0.0 ? (buffered_bytes / bytes_per_second) : 0.0;
     double elapsed_seconds = (double)(now_ns - base_time_ns) / 1000000000.0;
-    *out_clock = base_pts + elapsed_seconds - buffered_seconds;
+    *out_clock = base_pts + (elapsed_seconds * output->playback_speed) - buffered_seconds;
     if (*out_clock < base_pts) {
         *out_clock = base_pts;
     }

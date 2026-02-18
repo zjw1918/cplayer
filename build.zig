@@ -32,12 +32,21 @@ pub fn build(b: *std.Build) void {
             "src/renderer/renderer.c",
             "src/audio/audio_decoder.c",
             "src/audio/audio_output.c",
-            "src/ui/ui.c",
+            "src/ui/ui.cpp",
+            "third_party/imgui/imgui.cpp",
+            "third_party/imgui/imgui_draw.cpp",
+            "third_party/imgui/imgui_tables.cpp",
+            "third_party/imgui/imgui_widgets.cpp",
+            "third_party/imgui/backends/imgui_impl_sdl3.cpp",
+            "third_party/imgui/backends/imgui_impl_vulkan.cpp",
         },
     });
 
     exe.addIncludePath(b.path("src"));
+    exe.addIncludePath(b.path("third_party/imgui"));
+    exe.addIncludePath(b.path("third_party/imgui/backends"));
     exe.addSystemIncludePath(.{ .cwd_relative = "/opt/homebrew/include" });
+    exe.linkLibCpp();
     exe.linkSystemLibrary("SDL3");
     exe.linkSystemLibrary("vulkan");
     exe.linkSystemLibrary("avformat");
