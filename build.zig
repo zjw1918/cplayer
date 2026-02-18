@@ -14,9 +14,18 @@ pub fn build(b: *std.Build) void {
     });
 
     exe.addCSourceFiles(.{
-        .files = &.{ "src/hello.c", "src/util.cpp" },
+        .files = &.{
+            "src/app/app.c",
+            "src/player/player.c",
+            "src/video/video_decoder.c",
+            "src/renderer/renderer.c",
+            "src/audio/audio_decoder.c",
+            "src/ui/ui.c",
+        },
     });
-    exe.linkLibCpp();
+    exe.addIncludePath(b.path("src"));
+    exe.addSystemIncludePath(.{ .cwd_relative = "/opt/homebrew/include" });
+    exe.linkSystemLibrary("SDL3");
 
     b.installArtifact(exe);
 

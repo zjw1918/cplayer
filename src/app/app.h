@@ -1,0 +1,34 @@
+#ifndef CPLAYER_APP_H
+#define CPLAYER_APP_H
+
+#include <SDL3/SDL.h>
+#include <vulkan/vulkan.h>
+
+typedef struct {
+    SDL_Window* window;
+    VkSurfaceKHR surface;
+    VkPhysicalDevice gpu;
+    VkDevice device;
+    VkQueue graphics_queue;
+    uint32_t graphics_queue_family;
+    VkSwapchainKHR swapchain;
+    VkFormat swapchain_format;
+    VkExtent2D swapchain_extent;
+    VkFramebuffer* framebuffers;
+    VkCommandPool command_pool;
+    VkCommandBuffer* command_buffers;
+    VkSemaphore* image_available_semaphores;
+    VkSemaphore* render_finished_semaphores;
+    VkFence* in_flight_fences;
+    uint32_t current_frame;
+    int width;
+    int height;
+    int running;
+} App;
+
+int app_init(App* app, const char* title, int width, int height);
+void app_destroy(App* app);
+int app_poll_events(App* app);
+void app_present(App* app);
+
+#endif
