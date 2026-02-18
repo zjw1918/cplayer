@@ -3,6 +3,7 @@
 
 #include <stdint.h>
 #include "video/video_decoder.h"
+#include "audio/audio_decoder.h"
 
 typedef enum {
     PLAYER_STATE_STOPPED,
@@ -23,6 +24,8 @@ typedef struct {
     int seek_pending;
     double seek_target;
     VideoDecoder decoder;
+    AudioDecoder audio_decoder;
+    int has_audio;
 } Player;
 
 int player_init(Player* player);
@@ -36,5 +39,12 @@ void player_set_volume(Player* player, double volume);
 double player_get_time(Player* player);
 int player_decode_frame(Player* player);
 int player_get_video_frame(Player* player, uint8_t** data, int* linesize);
+double player_get_video_pts(Player* player);
+int player_has_audio(Player* player);
+int player_get_audio_sample_rate(Player* player);
+int player_get_audio_channels(Player* player);
+int player_decode_audio(Player* player);
+int player_get_audio_samples(Player* player, uint8_t** data, int* nb_samples);
+double player_get_audio_pts(Player* player);
 
 #endif

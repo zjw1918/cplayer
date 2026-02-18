@@ -15,10 +15,15 @@ typedef struct {
     int sample_rate;
     int channels;
     int64_t channel_layout;
+    double pts;
+    int eof;
+    uint8_t* output_buffer;
+    int output_buffer_size;
 } AudioDecoder;
 
 int audio_decoder_init(AudioDecoder* dec, const char* filepath);
 void audio_decoder_destroy(AudioDecoder* dec);
-int audio_decoder_decode_frame(AudioDecoder* dec, uint8_t** data, int* linesize);
+int audio_decoder_decode_frame(AudioDecoder* dec);
+int audio_decoder_get_samples(AudioDecoder* dec, uint8_t** data, int* nb_samples);
 
 #endif

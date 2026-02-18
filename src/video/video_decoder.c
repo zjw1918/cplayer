@@ -55,13 +55,13 @@ int video_decoder_init(VideoDecoder* dec, const char* filepath) {
 
     dec->sws_ctx = sws_getContext(
         dec->width, dec->height, dec->codec_ctx->pix_fmt,
-        dec->width, dec->height, AV_PIX_FMT_BGRA,
+        dec->width, dec->height, AV_PIX_FMT_RGBA,
         SWS_BILINEAR, NULL, NULL, NULL
     );
 
-    int buffer_size = av_image_get_buffer_size(AV_PIX_FMT_BGRA, dec->width, dec->height, 1);
+    int buffer_size = av_image_get_buffer_size(AV_PIX_FMT_RGBA, dec->width, dec->height, 1);
     dec->buffer = av_malloc(buffer_size);
-    av_image_fill_arrays(dec->temp_data, dec->temp_linesize, dec->buffer, AV_PIX_FMT_BGRA, dec->width, dec->height, 1);
+    av_image_fill_arrays(dec->temp_data, dec->temp_linesize, dec->buffer, AV_PIX_FMT_RGBA, dec->width, dec->height, 1);
 
     printf("Video decoder: %dx%d\n", dec->width, dec->height);
     return 0;
@@ -109,7 +109,21 @@ int video_decoder_decode_frame(VideoDecoder* dec) {
                 return -1;
             }
 
-            dec->pts = dec->frame->pts;
+            int64_t ts = dec->frame->best_effort_timestamp;
+            if (ts == AV_NOPTS_VALUE) {
+                ts = dec->frame->pts;
+            }
+            if (ts != AV_NOPTS_VALUE) {
+                AVRational time_base = dec->fmt_ctx->streams[dec->video_stream_index]->time_base;
+                dec->pts = (double)ts * av_q2d(time_base);
+            } else {
+                AVRational rate = dec->fmt_ctx->streams[dec->video_stream_index]->avg_frame_rate;
+                if (rate.num > 0 && rate.den > 0) {
+                    dec->pts += av_q2d(av_inv_q(rate));
+                } else {
+                    dec->pts += (1.0 / 30.0);
+                }
+            }
             av_packet_unref(dec->packet);
             return 0;
         }

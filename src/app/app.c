@@ -57,13 +57,16 @@ static int create_instance(App* app) {
     uint32_t sdl_ext_count = 0;
     const char* const* sdl_extensions = SDL_Vulkan_GetInstanceExtensions(&sdl_ext_count);
 
+    int validation_enabled = check_validation_layer_support();
+    printf("Validation layers supported: %d\n", validation_enabled);
+
     VkInstanceCreateInfo create_info = {
         .sType = VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO,
         .pApplicationInfo = &app_info,
         .enabledExtensionCount = sdl_ext_count,
         .ppEnabledExtensionNames = sdl_extensions,
-        .enabledLayerCount = 0,
-        .ppEnabledLayerNames = NULL,
+        .enabledLayerCount = validation_enabled ? 1 : 0,
+        .ppEnabledLayerNames = validation_enabled ? required_validation_layers : NULL,
         .flags = VK_INSTANCE_CREATE_ENUMERATE_PORTABILITY_BIT_KHR,
     };
 
@@ -142,6 +145,7 @@ static int create_logical_device(App* app) {
 
     const char* device_extensions[] = {
         VK_KHR_SWAPCHAIN_EXTENSION_NAME,
+        "VK_KHR_portability_subset",
     };
 
     VkDeviceCreateInfo device_create_info = {
@@ -149,7 +153,7 @@ static int create_logical_device(App* app) {
         .queueCreateInfoCount = 1,
         .pQueueCreateInfos = &queue_create_info,
         .pEnabledFeatures = &device_features,
-        .enabledExtensionCount = 1,
+        .enabledExtensionCount = 2,
         .ppEnabledExtensionNames = device_extensions,
     };
 
@@ -347,13 +351,13 @@ static int create_command_pool(App* app) {
 }
 
 static int create_command_buffers(App* app) {
-    app->command_buffers = malloc(MAX_FRAMES_IN_FLIGHT * sizeof(VkCommandBuffer));
+    app->command_buffers = malloc(app->swapchain_image_count * sizeof(VkCommandBuffer));
 
     VkCommandBufferAllocateInfo alloc_info = {
         .sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO,
         .commandPool = app->command_pool,
         .level = VK_COMMAND_BUFFER_LEVEL_PRIMARY,
-        .commandBufferCount = MAX_FRAMES_IN_FLIGHT,
+        .commandBufferCount = app->swapchain_image_count,
     };
 
     if (vkAllocateCommandBuffers(app->device, &alloc_info, app->command_buffers) != VK_SUCCESS) {
@@ -363,9 +367,9 @@ static int create_command_buffers(App* app) {
 }
 
 static int create_sync_objects(App* app) {
-    app->image_available_semaphores = malloc(MAX_FRAMES_IN_FLIGHT * sizeof(VkSemaphore));
-    app->render_finished_semaphores = malloc(MAX_FRAMES_IN_FLIGHT * sizeof(VkSemaphore));
-    app->in_flight_fences = malloc(MAX_FRAMES_IN_FLIGHT * sizeof(VkFence));
+    app->image_available_semaphores = malloc(app->swapchain_image_count * sizeof(VkSemaphore));
+    app->render_finished_semaphores = malloc(app->swapchain_image_count * sizeof(VkSemaphore));
+    app->in_flight_fences = malloc(app->swapchain_image_count * sizeof(VkFence));
 
     VkSemaphoreCreateInfo semaphore_info = {
         .sType = VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO,
@@ -376,7 +380,7 @@ static int create_sync_objects(App* app) {
         .flags = VK_FENCE_CREATE_SIGNALED_BIT,
     };
 
-    for (int i = 0; i < MAX_FRAMES_IN_FLIGHT; i++) {
+    for (uint32_t i = 0; i < app->swapchain_image_count; i++) {
         if (vkCreateSemaphore(app->device, &semaphore_info, NULL, &app->image_available_semaphores[i]) != VK_SUCCESS ||
             vkCreateSemaphore(app->device, &semaphore_info, NULL, &app->render_finished_semaphores[i]) != VK_SUCCESS ||
             vkCreateFence(app->device, &fence_info, NULL, &app->in_flight_fences[i]) != VK_SUCCESS) {
@@ -389,7 +393,7 @@ static int create_sync_objects(App* app) {
 int app_init(App* app, const char* title, int width, int height) {
     memset(app, 0, sizeof(App));
 
-    if (!SDL_Init(SDL_INIT_VIDEO)) {
+    if (!SDL_Init(SDL_INIT_VIDEO | SDL_INIT_AUDIO)) {
         fprintf(stderr, "SDL_Init failed: %s\n", SDL_GetError());
         return -1;
     }
@@ -462,7 +466,11 @@ int app_init(App* app, const char* title, int width, int height) {
 }
 
 void app_destroy(App* app) {
-    for (int i = 0; i < MAX_FRAMES_IN_FLIGHT; i++) {
+    if (app->device) {
+        vkDeviceWaitIdle(app->device);
+    }
+
+    for (uint32_t i = 0; i < app->swapchain_image_count; i++) {
         if (app->image_available_semaphores) vkDestroySemaphore(app->device, app->image_available_semaphores[i], NULL);
         if (app->render_finished_semaphores) vkDestroySemaphore(app->device, app->render_finished_semaphores[i], NULL);
         if (app->in_flight_fences) vkDestroyFence(app->device, app->in_flight_fences[i], NULL);
@@ -526,6 +534,8 @@ void app_set_render_callback(App* app, void (*callback)(void*), void* userdata) 
 }
 
 void app_present(App* app) {
+    vkWaitForFences(app->device, 1, &app->in_flight_fences[app->current_frame], VK_TRUE, UINT64_MAX);
+
     uint32_t image_index;
     VkResult result = vkAcquireNextImageKHR(app->device, app->swapchain, UINT64_MAX,
         app->image_available_semaphores[app->current_frame], VK_NULL_HANDLE, &image_index);
@@ -534,9 +544,8 @@ void app_present(App* app) {
         return;
     }
 
-    vkWaitForFences(app->device, 1, &app->in_flight_fences[app->current_frame], VK_TRUE, UINT64_MAX);
-
-    VkCommandBufferBeginInfo begin_info = {};
+    vkResetCommandBuffer(app->command_buffers[app->current_frame], 0);
+    VkCommandBufferBeginInfo begin_info = {.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO};
     vkBeginCommandBuffer(app->command_buffers[app->current_frame], &begin_info);
 
     VkRenderPassBeginInfo render_pass_info = {
@@ -549,7 +558,7 @@ void app_present(App* app) {
         },
     };
 
-    VkClearValue clear_color = {{{0.1f, 0.1f, 0.2f, 1.0f}}};
+    VkClearValue clear_color = {{{0.0f, 0.5f, 0.0f, 1.0f}}};
     render_pass_info.clearValueCount = 1;
     render_pass_info.pClearValues = &clear_color;
 
@@ -594,6 +603,9 @@ void app_present(App* app) {
     present_info.pImageIndices = &image_index;
 
     result = vkQueuePresentKHR(app->graphics_queue, &present_info);
+    if (result != VK_SUCCESS && result != VK_ERROR_OUT_OF_DATE_KHR) {
+        printf("vkQueuePresentKHR failed: %d\n", result);
+    }
 
-    app->current_frame = (app->current_frame + 1) % MAX_FRAMES_IN_FLIGHT;
+    app->current_frame = (app->current_frame + 1) % app->swapchain_image_count;
 }
