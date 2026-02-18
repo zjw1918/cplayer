@@ -1,5 +1,6 @@
 #include "player/playback_core.h"
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 static void playback_core_update_snapshot(PlaybackCore* core) {
@@ -341,6 +342,12 @@ void playback_core_destroy(PlaybackCore* core) {
     core->running = 0;
     core->audio_output_initialized = 0;
     core->video_pipeline_initialized = 0;
+
+    if (core->render_buffer) {
+        free(core->render_buffer);
+        core->render_buffer = NULL;
+        core->render_buffer_size = 0;
+    }
 }
 
 static int playback_core_send_simple_command(PlaybackCore* core, PlaybackCommandType type, double value) {
@@ -413,7 +420,31 @@ int playback_core_get_frame_for_render(PlaybackCore* core, double master_clock, 
         return 0;
     }
 
-    int result = video_pipeline_get_frame_for_render(core->video_pipeline, master_clock, data, width, height, linesize);
+    uint8_t* frame_data = NULL;
+    int frame_width = 0;
+    int frame_height = 0;
+    int frame_linesize = 0;
+    int result = video_pipeline_get_frame_for_render(core->video_pipeline, master_clock, &frame_data, &frame_width, &frame_height, &frame_linesize);
+
+    if (result > 0 && frame_data && frame_width > 0 && frame_height > 0 && frame_linesize > 0) {
+        size_t frame_size = (size_t)frame_linesize * (size_t)frame_height;
+        if (core->render_buffer_size < frame_size) {
+            uint8_t* new_buffer = realloc(core->render_buffer, frame_size);
+            if (!new_buffer) {
+                SDL_UnlockMutex(core->media_mutex);
+                return -1;
+            }
+            core->render_buffer = new_buffer;
+            core->render_buffer_size = frame_size;
+        }
+
+        memcpy(core->render_buffer, frame_data, frame_size);
+        *data = core->render_buffer;
+        *width = frame_width;
+        *height = frame_height;
+        *linesize = frame_linesize;
+    }
+
     SDL_UnlockMutex(core->media_mutex);
     return result;
 }

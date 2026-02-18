@@ -182,10 +182,19 @@ static int create_swapchain(App* app) {
 
     VkSurfaceFormatKHR surface_format = formats[0];
     for (uint32_t i = 0; i < format_count; i++) {
-        if (formats[i].format == VK_FORMAT_B8G8R8A8_SRGB &&
+        if (formats[i].format == VK_FORMAT_B8G8R8A8_UNORM &&
             formats[i].colorSpace == VK_COLOR_SPACE_SRGB_NONLINEAR_KHR) {
             surface_format = formats[i];
             break;
+        }
+    }
+    if (surface_format.format != VK_FORMAT_B8G8R8A8_UNORM) {
+        for (uint32_t i = 0; i < format_count; i++) {
+            if (formats[i].format == VK_FORMAT_R8G8B8A8_UNORM &&
+                formats[i].colorSpace == VK_COLOR_SPACE_SRGB_NONLINEAR_KHR) {
+                surface_format = formats[i];
+                break;
+            }
         }
     }
 

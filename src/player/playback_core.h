@@ -59,6 +59,9 @@ typedef struct {
     int audio_output_initialized;
     int video_pipeline_initialized;
 
+    uint8_t* render_buffer;
+    size_t render_buffer_size;
+
     PlaybackSnapshot snapshot;
 } PlaybackCore;
 
