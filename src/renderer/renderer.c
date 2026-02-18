@@ -6,7 +6,11 @@
 int renderer_init(Renderer* ren, App* app) {
     memset(ren, 0, sizeof(Renderer));
     ren->app = app;
-    printf("Renderer initialized\n");
+    ren->has_video = 0;
+    printf("Renderer init start\n");
+    fflush(stdout);
+    printf("Renderer init done\n");
+    fflush(stdout);
     return 0;
 }
 

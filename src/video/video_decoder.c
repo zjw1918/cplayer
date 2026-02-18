@@ -59,11 +59,16 @@ int video_decoder_init(VideoDecoder* dec, const char* filepath) {
         SWS_BILINEAR, NULL, NULL, NULL
     );
 
+    int buffer_size = av_image_get_buffer_size(AV_PIX_FMT_BGRA, dec->width, dec->height, 1);
+    dec->buffer = av_malloc(buffer_size);
+    av_image_fill_arrays(dec->temp_data, dec->temp_linesize, dec->buffer, AV_PIX_FMT_BGRA, dec->width, dec->height, 1);
+
     printf("Video decoder: %dx%d\n", dec->width, dec->height);
     return 0;
 }
 
 void video_decoder_destroy(VideoDecoder* dec) {
+    if (dec->buffer) av_free(dec->buffer);
     if (dec->sws_ctx) sws_freeContext(dec->sws_ctx);
     if (dec->frame) av_frame_free(&dec->frame);
     if (dec->packet) av_packet_free(&dec->packet);

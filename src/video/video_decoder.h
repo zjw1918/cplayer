@@ -20,6 +20,7 @@ typedef struct {
     int eof;
     uint8_t* temp_data[4];
     int temp_linesize[4];
+    uint8_t* buffer;
 } VideoDecoder;
 
 int video_decoder_init(VideoDecoder* dec, const char* filepath);

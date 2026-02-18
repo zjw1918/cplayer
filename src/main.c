@@ -12,30 +12,22 @@ static UIState g_ui;
 static Renderer g_renderer;
 
 int main(int argc, char* argv[]) {
-    printf("CPlayer - Vulkan Video Player\n");
-    fflush(stdout);
-
     App app;
     if (app_init(&app, "CPlayer - Vulkan Video Player", 1280, 720) != 0) {
         printf("Failed to init app\n");
         return 1;
     }
-    printf("Vulkan window created successfully!\n");
-    fflush(stdout);
 
     renderer_init(&g_renderer, &app);
     player_init(&g_player);
 
     if (argc > 1) {
-        printf("Opening: %s\n", argv[1]);
         if (player_open(&g_player, argv[1]) == 0) {
             player_play(&g_player);
         }
     }
 
     ui_init();
-    printf("ui_init\n");
-    fflush(stdout);
 
     while (app.running) {
         app_poll_events(&app);
@@ -61,6 +53,5 @@ int main(int argc, char* argv[]) {
     player_destroy(&g_player);
     renderer_destroy(&g_renderer);
     app_destroy(&app);
-    printf("CPlayer closed\n");
     return 0;
 }
