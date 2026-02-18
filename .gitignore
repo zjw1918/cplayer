@@ -6,4 +6,5 @@ zig-out/
 *.dylib
 *.exe
 *.out
+*.spv
 build/
