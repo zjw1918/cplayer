@@ -2,6 +2,7 @@
 #define CPLAYER_PLAYER_H
 
 #include <stdint.h>
+#include "video/video_decoder.h"
 
 typedef enum {
     PLAYER_STATE_STOPPED,
@@ -21,6 +22,7 @@ typedef struct {
     int eof;
     int seek_pending;
     double seek_target;
+    VideoDecoder decoder;
 } Player;
 
 int player_init(Player* player);
@@ -32,5 +34,7 @@ void player_stop(Player* player);
 void player_seek(Player* player, double time);
 void player_set_volume(Player* player, double volume);
 double player_get_time(Player* player);
+int player_decode_frame(Player* player);
+int player_get_video_frame(Player* player, uint8_t** data, int* linesize);
 
 #endif

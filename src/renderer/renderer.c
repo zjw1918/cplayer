@@ -1,22 +1,28 @@
 #include "renderer.h"
 #include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
 
-int video_renderer_init(VideoRenderer* ren, App* app) {
-    (void)ren; (void)app;
-    printf("video_renderer_init\n");
-    ren->initialized = 1;
+int renderer_init(Renderer* ren, App* app) {
+    memset(ren, 0, sizeof(Renderer));
+    ren->app = app;
+    printf("Renderer initialized\n");
     return 0;
 }
 
-void video_renderer_destroy(VideoRenderer* ren) {
+void renderer_destroy(Renderer* ren) {
     (void)ren;
 }
 
-int video_renderer_upload_texture(VideoRenderer* ren, uint8_t* data, int width, int height, int linesize) {
-    (void)ren; (void)data; (void)width; (void)height; (void)linesize;
+int renderer_upload_video(Renderer* ren, uint8_t* data, int width, int height, int linesize) {
+    (void)ren;
+    (void)data;
+    (void)width;
+    (void)height;
+    (void)linesize;
     return 0;
 }
 
-void video_renderer_render(VideoRenderer* ren) {
+void renderer_render(Renderer* ren) {
     (void)ren;
 }

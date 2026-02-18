@@ -2,38 +2,28 @@
 #define CPLAYER_RENDERER_H
 
 #include <vulkan/vulkan.h>
+#include <stdint.h>
 #include "app/app.h"
 
 typedef struct {
-    VkImage image;
-    VkImageView image_view;
-    VkDeviceMemory memory;
+    App* app;
+    VkImage video_image;
+    VkImageView video_image_view;
+    VkDeviceMemory video_memory;
     VkSampler sampler;
-    int width;
-    int height;
-} VideoTexture;
-
-typedef struct {
-    VkDescriptorSetLayout descriptor_set_layout;
+    VkDescriptorSetLayout descriptor_layout;
     VkDescriptorPool descriptor_pool;
     VkDescriptorSet descriptor_set;
     VkPipelineLayout pipeline_layout;
     VkPipeline pipeline;
-    VkVertexInputBindingDescription vertex_binding;
-    VkVertexInputAttributeDescription* vertex_attributes;
-    uint32_t vertex_attribute_count;
-} VideoPipeline;
+    int video_width;
+    int video_height;
+    int has_video;
+} Renderer;
 
-typedef struct {
-    App* app;
-    VideoTexture texture;
-    VideoPipeline pipeline;
-    int initialized;
-} VideoRenderer;
-
-int video_renderer_init(VideoRenderer* ren, App* app);
-void video_renderer_destroy(VideoRenderer* ren);
-int video_renderer_upload_texture(VideoRenderer* ren, uint8_t* data, int width, int height, int linesize);
-void video_renderer_render(VideoRenderer* ren);
+int renderer_init(Renderer* ren, App* app);
+void renderer_destroy(Renderer* ren);
+int renderer_upload_video(Renderer* ren, uint8_t* data, int width, int height, int linesize);
+void renderer_render(Renderer* ren);
 
 #endif

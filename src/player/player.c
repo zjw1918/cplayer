@@ -12,14 +12,26 @@ int player_init(Player* player) {
 
 void player_destroy(Player* player) {
     if (player->filepath) free(player->filepath);
+    video_decoder_destroy(&player->decoder);
 }
 
 int player_open(Player* player, const char* filepath) {
     if (player->filepath) free(player->filepath);
     player->filepath = strdup(filepath);
+
+    if (video_decoder_init(&player->decoder, filepath) != 0) {
+        fprintf(stderr, "Failed to init video decoder\n");
+        return -1;
+    }
+
+    player->width = player->decoder.width;
+    player->height = player->decoder.height;
     player->state = PLAYER_STATE_STOPPED;
     player->current_time = 0;
     player->duration = 0;
+    player->eof = 0;
+
+    printf("Player opened: %s (%dx%d)\n", filepath, player->width, player->height);
     return 0;
 }
 
@@ -47,4 +59,13 @@ void player_set_volume(Player* player, double volume) {
 
 double player_get_time(Player* player) {
     return player->current_time;
+}
+
+int player_decode_frame(Player* player) {
+    if (player->state != PLAYER_STATE_PLAYING) return -1;
+    return video_decoder_decode_frame(&player->decoder);
+}
+
+int player_get_video_frame(Player* player, uint8_t** data, int* linesize) {
+    return video_decoder_get_image(&player->decoder, data, linesize);
 }
