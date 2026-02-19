@@ -61,12 +61,46 @@ pub fn build(b: *std.Build) void {
 
     b.installArtifact(exe);
 
+    const stress_exe = b.addExecutable(.{
+        .name = "playback_core_stress",
+        .root_module = b.createModule(.{
+            .target = target,
+            .optimize = optimize,
+        }),
+    });
+
+    stress_exe.addCSourceFiles(.{
+        .files = &.{
+            "src/player/playback_core_stress.c",
+            "src/player/playback_core.c",
+            "src/player/player.c",
+            "src/player/demuxer.c",
+            "src/video/video_decoder.c",
+            "src/video/video_pipeline.c",
+            "src/audio/audio_decoder.c",
+            "src/audio/audio_output.c",
+        },
+    });
+    stress_exe.addIncludePath(b.path("src"));
+    stress_exe.addSystemIncludePath(.{ .cwd_relative = "/opt/homebrew/include" });
+    stress_exe.linkSystemLibrary("SDL3");
+    stress_exe.linkSystemLibrary("avformat");
+    stress_exe.linkSystemLibrary("avcodec");
+    stress_exe.linkSystemLibrary("swscale");
+    stress_exe.linkSystemLibrary("swresample");
+    stress_exe.linkSystemLibrary("avutil");
+
     const run_step = b.step("run", "Run the app");
     const run_cmd = b.addRunArtifact(exe);
     run_step.dependOn(&run_cmd.step);
     run_cmd.step.dependOn(b.getInstallStep());
 
+    const stress_step = b.step("stress-playback", "Run playback core stress test");
+    const stress_cmd = b.addRunArtifact(stress_exe);
+    stress_step.dependOn(&stress_cmd.step);
+
     if (b.args) |args| {
         run_cmd.addArgs(args);
+        stress_cmd.addArgs(args);
     }
 }

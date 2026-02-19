@@ -3,6 +3,30 @@
 #include <stdlib.h>
 #include <string.h>
 
+static int playback_core_is_running(PlaybackCore* core) {
+    if (!core) {
+        return 0;
+    }
+    return SDL_GetAtomicInt(&core->running);
+}
+
+static void playback_core_set_running(PlaybackCore* core, int running) {
+    if (!core) {
+        return;
+    }
+    SDL_SetAtomicInt(&core->running, running ? 1 : 0);
+}
+
+static void playback_core_wake_queue(PlaybackCore* core) {
+    if (!core || !core->queue_mutex || !core->queue_cond) {
+        return;
+    }
+
+    SDL_LockMutex(core->queue_mutex);
+    SDL_SignalCondition(core->queue_cond);
+    SDL_UnlockMutex(core->queue_mutex);
+}
+
 static void playback_core_update_snapshot(PlaybackCore* core) {
     if (!core || !core->snapshot_mutex || !core->player) {
         return;
@@ -64,7 +88,7 @@ static int playback_core_queue_pop_wait(PlaybackCore* core, PlaybackCommand* out
     }
 
     SDL_LockMutex(core->queue_mutex);
-    if (core->queue_count <= 0) {
+    if (core->queue_count <= 0 && playback_core_is_running(core)) {
         SDL_WaitConditionTimeout(core->queue_cond, core->queue_mutex, timeout_ms);
     }
     if (core->queue_count <= 0) {
@@ -208,7 +232,7 @@ static int playback_core_handle_command_locked(PlaybackCore* core, const Playbac
             player_set_playback_speed(core->player, command->value);
             return 1;
         case PLAYBACK_CMD_SHUTDOWN:
-            core->running = 0;
+            playback_core_set_running(core, 0);
             return 0;
     }
 
@@ -218,7 +242,7 @@ static int playback_core_handle_command_locked(PlaybackCore* core, const Playbac
 static int playback_core_thread_main(void* userdata) {
     PlaybackCore* core = (PlaybackCore*)userdata;
 
-    while (core->running) {
+    while (playback_core_is_running(core)) {
         PlaybackCommand command;
         int had_command = playback_core_queue_pop_wait(core, &command, 6);
 
@@ -231,7 +255,7 @@ static int playback_core_thread_main(void* userdata) {
             SDL_UnlockMutex(core->media_mutex);
         }
 
-        while (core->running && playback_core_queue_pop_nowait(core, &command)) {
+        while (playback_core_is_running(core) && playback_core_queue_pop_nowait(core, &command)) {
             SDL_LockMutex(core->media_mutex);
             if (!playback_core_handle_command_locked(core, &command)) {
                 SDL_UnlockMutex(core->media_mutex);
@@ -240,7 +264,7 @@ static int playback_core_thread_main(void* userdata) {
             SDL_UnlockMutex(core->media_mutex);
         }
 
-        if (!core->running) {
+        if (!playback_core_is_running(core)) {
             break;
         }
 
@@ -267,6 +291,7 @@ int playback_core_init(PlaybackCore* core, Player* player, AudioOutput* audio_ou
     core->player = player;
     core->audio_output = audio_output;
     core->video_pipeline = video_pipeline;
+    playback_core_set_running(core, 0);
 
     core->queue_mutex = SDL_CreateMutex();
     core->queue_cond = SDL_CreateCondition();
@@ -287,10 +312,10 @@ int playback_core_start(PlaybackCore* core) {
         return -1;
     }
 
-    core->running = 1;
+    playback_core_set_running(core, 1);
     core->thread = SDL_CreateThread(playback_core_thread_main, "playback_core", core);
     if (!core->thread) {
-        core->running = 0;
+        playback_core_set_running(core, 0);
         return -1;
     }
 
@@ -303,14 +328,12 @@ void playback_core_destroy(PlaybackCore* core) {
     }
 
     if (core->thread) {
-        PlaybackCommand command;
-        memset(&command, 0, sizeof(command));
-        command.type = PLAYBACK_CMD_SHUTDOWN;
-        (void)playback_core_queue_push(core, &command);
+        playback_core_set_running(core, 0);
+        playback_core_wake_queue(core);
         SDL_WaitThread(core->thread, NULL);
         core->thread = NULL;
     } else {
-        core->running = 0;
+        playback_core_set_running(core, 0);
     }
 
     if (core->media_mutex) {
@@ -339,7 +362,7 @@ void playback_core_destroy(PlaybackCore* core) {
     core->queue_head = 0;
     core->queue_tail = 0;
     core->queue_count = 0;
-    core->running = 0;
+    playback_core_set_running(core, 0);
     core->audio_output_initialized = 0;
     core->video_pipeline_initialized = 0;
 

@@ -55,7 +55,7 @@ typedef struct {
     int queue_tail;
     int queue_count;
 
-    int running;
+    SDL_AtomicInt running;
     int audio_output_initialized;
     int video_pipeline_initialized;
 
