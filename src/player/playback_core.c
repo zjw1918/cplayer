@@ -3,6 +3,8 @@
 #include <stdlib.h>
 #include <string.h>
 
+static const Uint32 MAIN_LOOP_STALL_TIMEOUT_MS = 80;
+
 static int playback_core_is_running(PlaybackCore* core) {
     if (!core) {
         return 0;
@@ -162,9 +164,13 @@ static int playback_core_open_media_locked(PlaybackCore* core, const char* path)
 
 static void playback_core_tick_locked(PlaybackCore* core) {
     PlayerState state = player_get_state(core->player);
+    int resize_pause_active = SDL_GetAtomicInt(&core->resize_pause_active);
+    Uint32 now_ms = (Uint32)(SDL_GetTicksNS() / 1000000ULL);
+    Uint32 heartbeat_ms = (Uint32)SDL_GetAtomicInt(&core->main_loop_heartbeat_ms);
+    int main_loop_stalled = (now_ms - heartbeat_ms) > MAIN_LOOP_STALL_TIMEOUT_MS;
 
     if (core->audio_output_initialized) {
-        audio_output_set_paused(core->audio_output, state != PLAYER_STATE_PLAYING);
+        audio_output_set_paused(core->audio_output, resize_pause_active || main_loop_stalled || state != PLAYER_STATE_PLAYING);
     }
 
     if (core->player->seek_pending) {
@@ -172,7 +178,7 @@ static void playback_core_tick_locked(PlaybackCore* core) {
             if (core->audio_output_initialized) {
                 audio_output_reset(core->audio_output);
                 state = player_get_state(core->player);
-                audio_output_set_paused(core->audio_output, state != PLAYER_STATE_PLAYING);
+                audio_output_set_paused(core->audio_output, resize_pause_active || main_loop_stalled || state != PLAYER_STATE_PLAYING);
             }
             if (core->video_pipeline_initialized) {
                 video_pipeline_reset(core->video_pipeline);
@@ -292,6 +298,8 @@ int playback_core_init(PlaybackCore* core, Player* player, AudioOutput* audio_ou
     core->audio_output = audio_output;
     core->video_pipeline = video_pipeline;
     playback_core_set_running(core, 0);
+    SDL_SetAtomicInt(&core->resize_pause_active, 0);
+    SDL_SetAtomicInt(&core->main_loop_heartbeat_ms, (int)((Uint32)(SDL_GetTicksNS() / 1000000ULL)));
 
     core->queue_mutex = SDL_CreateMutex();
     core->queue_cond = SDL_CreateCondition();
@@ -363,6 +371,8 @@ void playback_core_destroy(PlaybackCore* core) {
     core->queue_tail = 0;
     core->queue_count = 0;
     playback_core_set_running(core, 0);
+    SDL_SetAtomicInt(&core->resize_pause_active, 0);
+    SDL_SetAtomicInt(&core->main_loop_heartbeat_ms, 0);
     core->audio_output_initialized = 0;
     core->video_pipeline_initialized = 0;
 
@@ -470,4 +480,18 @@ int playback_core_get_frame_for_render(PlaybackCore* core, double master_clock, 
 
     SDL_UnlockMutex(core->media_mutex);
     return result;
+}
+
+void playback_core_set_resize_pause(PlaybackCore* core, int paused) {
+    if (!core) {
+        return;
+    }
+    SDL_SetAtomicInt(&core->resize_pause_active, paused ? 1 : 0);
+}
+
+void playback_core_notify_main_loop_alive(PlaybackCore* core) {
+    if (!core) {
+        return;
+    }
+    SDL_SetAtomicInt(&core->main_loop_heartbeat_ms, (int)((Uint32)(SDL_GetTicksNS() / 1000000ULL)));
 }

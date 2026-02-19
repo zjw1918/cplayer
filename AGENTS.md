@@ -26,7 +26,8 @@ export VK_ICD_FILENAMES=/opt/homebrew/share/vulkan/icd.d/MoltenVK_icd.json
 ### Development
 ```bash
 zig build                # Debug build
-zig build -Drelease-safe # Release build
+zig build -Doptimize=ReleaseSafe # Release-safe build
+zig build -Doptimize=ReleaseFast # Production-oriented release build
 ```
 
 ## Code Style Guidelines
@@ -156,3 +157,39 @@ Currently there are no automated tests. The application is tested manually by ru
 ```bash
 ./zig-out/bin/cplayer [video_file]
 ```
+
+## Current Progress Snapshot
+
+- Resize/render stability improved in `app_present` with timeout-based fence/image waits and stronger Vulkan return checks.
+- Swapchain resize detection expanded to include:
+  - `SDL_EVENT_WINDOW_RESIZED`
+  - `SDL_EVENT_WINDOW_PIXEL_SIZE_CHANGED`
+  - `SDL_EVENT_WINDOW_METAL_VIEW_RESIZED`
+- Added resize-active state tracking in `App` (`resize_active`, `resize_last_event_ns`) and `app_is_resize_active`.
+- Video sync recovery improved by dropping stale queued video frames when they are too far behind master clock.
+- Audio pause during live resize drag is now enforced via playback-core signals (not only UI event timing).
+- Added main-loop heartbeat watchdog in playback core to detect UI-thread stalls and pause audio when stalled.
+- Manual verification done with:
+  - `zig build`
+  - `zig build -Doptimize=ReleaseSafe`
+  - `zig build -Doptimize=ReleaseFast`
+  - runtime smoke tests with a real MP4 file.
+- Memory spot checks (`/usr/bin/time -l`) show peak RSS around ~220-226 MiB for 1080x1440 playback, within expected range for current FFmpeg + Vulkan + buffered RGBA pipeline design.
+
+## Release Draft TODO (Production)
+
+- [ ] Create a macOS app bundle layout (`.app`) in a build/install step.
+- [ ] Copy runtime dynamic libraries into bundle `Contents/Frameworks`:
+  - SDL3
+  - Vulkan loader
+  - FFmpeg libs (`avformat`, `avcodec`, `swscale`, `swresample`, `avutil`)
+- [ ] Rewrite dylib paths/install names to bundled paths (`@rpath` / `@executable_path`) and verify with `otool -L`.
+- [ ] Add build target for distributable artifact (e.g. `zig build package-macos`).
+- [ ] Add release smoke-test script:
+  - launch with sample media
+  - verify startup, decode, audio output, and clean exit.
+- [ ] Add release soak-test script (5-10 min) to confirm memory plateau and no unbounded growth.
+- [ ] Define and document production profile defaults (`ReleaseFast`, validation layers off unless explicitly enabled).
+- [ ] Bundle/sign runtime binaries and app bundle (codesign).
+- [ ] Add notarization/stapling workflow for public distribution.
+- [ ] Define release checklist and versioning/tagging flow.

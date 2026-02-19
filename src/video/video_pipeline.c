@@ -285,6 +285,24 @@ int video_pipeline_get_frame_for_render(VideoPipeline* pipeline, double master_c
     }
 
     double frame_delay = pipeline->pending_pts - master_clock;
+    while (frame_delay <= -0.050) {
+        int replaced = 0;
+        SDL_LockMutex(pipeline->queue_mutex);
+        if (pipeline->count > 0) {
+            pipeline->have_pending_upload = 0;
+            if (queue_pop_to_upload_locked(pipeline) == 0) {
+                replaced = 1;
+            }
+        }
+        SDL_UnlockMutex(pipeline->queue_mutex);
+
+        if (!replaced) {
+            break;
+        }
+
+        frame_delay = pipeline->pending_pts - master_clock;
+    }
+
     if (frame_delay <= 0.002) {
         *data = pipeline->upload_buffer;
         *width = pipeline->pending_width;

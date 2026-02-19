@@ -6,6 +6,8 @@
 #include "ui/ui.h"
 
 #define MAX_FRAMES_IN_FLIGHT 2
+static const uint64_t FRAME_WAIT_TIMEOUT_NS = 5000000ULL;
+static const uint64_t RESIZE_SETTLE_TIMEOUT_NS = 120000000ULL;
 
 static const char* required_validation_layers[] = {
     "VK_LAYER_KHRONOS_validation"
@@ -620,9 +622,13 @@ int app_poll_events(App* app) {
                 return 0;
             }
         }
-        if (event.type == SDL_EVENT_WINDOW_RESIZED) {
+        if (event.type == SDL_EVENT_WINDOW_RESIZED ||
+            event.type == SDL_EVENT_WINDOW_PIXEL_SIZE_CHANGED ||
+            event.type == SDL_EVENT_WINDOW_METAL_VIEW_RESIZED) {
             SDL_GetWindowSizeInPixels(app->window, &app->width, &app->height);
             app->swapchain_needs_recreate = 1;
+            app->resize_active = 1;
+            app->resize_last_event_ns = SDL_GetTicksNS();
         }
     }
     return 1;
@@ -631,6 +637,20 @@ int app_poll_events(App* app) {
 void app_set_render_callback(App* app, void (*callback)(void*), void* userdata) {
     app->render_callback = callback;
     app->render_userdata = userdata;
+}
+
+int app_is_resize_active(App* app) {
+    if (!app || !app->resize_active) {
+        return 0;
+    }
+
+    Uint64 now_ns = SDL_GetTicksNS();
+    if (now_ns - app->resize_last_event_ns <= RESIZE_SETTLE_TIMEOUT_NS) {
+        return 1;
+    }
+
+    app->resize_active = 0;
+    return 0;
 }
 
 void app_present(App* app) {
@@ -645,25 +665,47 @@ void app_present(App* app) {
         return;
     }
 
-    vkWaitForFences(app->device, 1, &app->in_flight_fences[app->current_frame], VK_TRUE, UINT64_MAX);
+    VkResult wait_result = vkWaitForFences(app->device, 1, &app->in_flight_fences[app->current_frame], VK_TRUE, FRAME_WAIT_TIMEOUT_NS);
+    if (wait_result == VK_TIMEOUT) {
+        app->resize_active = 1;
+        app->resize_last_event_ns = SDL_GetTicksNS();
+        return;
+    }
+    if (wait_result != VK_SUCCESS) {
+        app->swapchain_needs_recreate = 1;
+        return;
+    }
 
     uint32_t image_index;
-    VkResult result = vkAcquireNextImageKHR(app->device, app->swapchain, UINT64_MAX,
+    VkResult result = vkAcquireNextImageKHR(app->device, app->swapchain, FRAME_WAIT_TIMEOUT_NS,
         app->image_available_semaphores[app->current_frame], VK_NULL_HANDLE, &image_index);
 
+    if (result == VK_TIMEOUT || result == VK_NOT_READY) {
+        app->resize_active = 1;
+        app->resize_last_event_ns = SDL_GetTicksNS();
+        return;
+    }
     if (result == VK_ERROR_OUT_OF_DATE_KHR || result == VK_SUBOPTIMAL_KHR) {
         app->swapchain_needs_recreate = 1;
-        recreate_swapchain(app);
+        app->resize_active = 1;
+        app->resize_last_event_ns = SDL_GetTicksNS();
         return;
     }
     if (result != VK_SUCCESS) {
         printf("vkAcquireNextImageKHR failed: %d\n", result);
+        app->swapchain_needs_recreate = 1;
         return;
     }
 
-    vkResetCommandBuffer(app->command_buffers[app->current_frame], 0);
+    if (vkResetCommandBuffer(app->command_buffers[app->current_frame], 0) != VK_SUCCESS) {
+        app->swapchain_needs_recreate = 1;
+        return;
+    }
     VkCommandBufferBeginInfo begin_info = {.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO};
-    vkBeginCommandBuffer(app->command_buffers[app->current_frame], &begin_info);
+    if (vkBeginCommandBuffer(app->command_buffers[app->current_frame], &begin_info) != VK_SUCCESS) {
+        app->swapchain_needs_recreate = 1;
+        return;
+    }
 
     VkRenderPassBeginInfo render_pass_info = {
         .sType = VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO,
@@ -706,8 +748,14 @@ void app_present(App* app) {
     submit_info.signalSemaphoreCount = 1;
     submit_info.pSignalSemaphores = signal_semaphores;
 
-    vkResetFences(app->device, 1, &app->in_flight_fences[app->current_frame]);
-    vkQueueSubmit(app->graphics_queue, 1, &submit_info, app->in_flight_fences[app->current_frame]);
+    if (vkResetFences(app->device, 1, &app->in_flight_fences[app->current_frame]) != VK_SUCCESS) {
+        app->swapchain_needs_recreate = 1;
+        return;
+    }
+    if (vkQueueSubmit(app->graphics_queue, 1, &submit_info, app->in_flight_fences[app->current_frame]) != VK_SUCCESS) {
+        app->swapchain_needs_recreate = 1;
+        return;
+    }
 
     VkPresentInfoKHR present_info = {};
     present_info.sType = VK_STRUCTURE_TYPE_PRESENT_INFO_KHR;
@@ -722,7 +770,8 @@ void app_present(App* app) {
     result = vkQueuePresentKHR(app->graphics_queue, &present_info);
     if (result == VK_ERROR_OUT_OF_DATE_KHR || result == VK_SUBOPTIMAL_KHR) {
         app->swapchain_needs_recreate = 1;
-        recreate_swapchain(app);
+        app->resize_active = 1;
+        app->resize_last_event_ns = SDL_GetTicksNS();
         return;
     }
     if (result != VK_SUCCESS) {

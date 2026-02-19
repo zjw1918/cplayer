@@ -83,6 +83,7 @@ int main(int argc, char* argv[]) {
     snapshot.state = PLAYER_STATE_STOPPED;
 
     while (app.running) {
+        playback_core_notify_main_loop_alive(&g_playback_core);
         app_poll_events(&app);
         if (!app.running) {
             break;
@@ -124,8 +125,10 @@ int main(int argc, char* argv[]) {
         }
 
         (void)playback_core_get_snapshot(&g_playback_core, &snapshot);
+        int resize_active = app_is_resize_active(&app);
+        playback_core_set_resize_pause(&g_playback_core, resize_active);
 
-        if (snapshot.state == PLAYER_STATE_PLAYING) {
+        if (!resize_active && snapshot.state == PLAYER_STATE_PLAYING) {
             uint8_t* frame_data = NULL;
             int frame_width = 0;
             int frame_height = 0;

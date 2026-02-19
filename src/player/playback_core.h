@@ -56,6 +56,8 @@ typedef struct {
     int queue_count;
 
     SDL_AtomicInt running;
+    SDL_AtomicInt resize_pause_active;
+    SDL_AtomicInt main_loop_heartbeat_ms;
     int audio_output_initialized;
     int video_pipeline_initialized;
 
@@ -80,6 +82,8 @@ int playback_core_set_speed(PlaybackCore* core, double speed);
 
 int playback_core_get_snapshot(PlaybackCore* core, PlaybackSnapshot* out_snapshot);
 int playback_core_get_frame_for_render(PlaybackCore* core, double master_clock, uint8_t** data, int* width, int* height, int* linesize);
+void playback_core_set_resize_pause(PlaybackCore* core, int paused);
+void playback_core_notify_main_loop_alive(PlaybackCore* core);
 
 #ifdef __cplusplus
 }

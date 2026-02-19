@@ -32,6 +32,8 @@ typedef struct {
     int height;
     int running;
     int swapchain_needs_recreate;
+    int resize_active;
+    Uint64 resize_last_event_ns;
     void (*render_callback)(void*);
     void* render_userdata;
 } App;
@@ -42,5 +44,6 @@ int app_init(App* app, const char* title, int width, int height);
 void app_destroy(App* app);
 int app_poll_events(App* app);
 void app_present(App* app);
+int app_is_resize_active(App* app);
 
 #endif
