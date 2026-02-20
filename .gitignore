@@ -10,3 +10,4 @@ zig-out/
 build/
 imgui.ini
 third_party/
+.worktrees/
