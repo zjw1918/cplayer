@@ -16,3 +16,4 @@ else
 fi
 
 echo "Dependencies are ready."
+echo "Platform setup: docs/platforms/macos-dev.md | docs/platforms/linux-dev.md | docs/platforms/windows-dev.md"

@@ -70,7 +70,7 @@ static int create_instance(App* app) {
         .ppEnabledExtensionNames = sdl_extensions,
         .enabledLayerCount = validation_enabled ? 1 : 0,
         .ppEnabledLayerNames = validation_enabled ? required_validation_layers : NULL,
-        .flags = VK_INSTANCE_CREATE_ENUMERATE_PORTABILITY_BIT_KHR,
+        .flags = CPLAYER_PLATFORM_MACOS ? VK_INSTANCE_CREATE_ENUMERATE_PORTABILITY_BIT_KHR : 0,
     };
 
     VkResult result = vkCreateInstance(&create_info, NULL, &app->instance);
@@ -148,7 +148,9 @@ static int create_logical_device(App* app) {
 
     const char* device_extensions[] = {
         VK_KHR_SWAPCHAIN_EXTENSION_NAME,
+#if CPLAYER_PLATFORM_MACOS
         "VK_KHR_portability_subset",
+#endif
     };
 
     VkDeviceCreateInfo device_create_info = {
@@ -156,7 +158,7 @@ static int create_logical_device(App* app) {
         .queueCreateInfoCount = 1,
         .pQueueCreateInfos = &queue_create_info,
         .pEnabledFeatures = &device_features,
-        .enabledExtensionCount = 2,
+        .enabledExtensionCount = (uint32_t)(sizeof(device_extensions) / sizeof(device_extensions[0])),
         .ppEnabledExtensionNames = device_extensions,
     };
 
