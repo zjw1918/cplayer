@@ -134,10 +134,11 @@ const PrefixPaths = struct {
     }
 };
 
-fn link_system_libraries(exe: *std.Build.Step.Compile, link_profile: LinkProfile) void {
+fn link_system_libraries(exe: *std.Build.Step.Compile, target: std.Build.ResolvedTarget, link_profile: LinkProfile) void {
+    const os_tag = target.result.os.tag;
     exe.linkSystemLibrary("SDL3");
     if (link_profile.include_vulkan) {
-        exe.linkSystemLibrary("vulkan");
+        exe.linkSystemLibrary(if (os_tag == .windows) "vulkan-1" else "vulkan");
     }
     exe.linkSystemLibrary("avformat");
     exe.linkSystemLibrary("avcodec");
@@ -181,6 +182,29 @@ fn dependency_pkg_config_packages(dep: DependencyKind) []const []const u8 {
 fn path_exists(path: []const u8) bool {
     std.fs.cwd().access(path, .{}) catch return false;
     return true;
+}
+
+fn detect_vulkan_sdk_windows(b: *std.Build) ?[]const u8 {
+    const vk_env = std.process.getEnvVarOwned(b.allocator, "VULKAN_SDK") catch null;
+    if (vk_env) |path| {
+        if (path_exists(path)) {
+            return path;
+        }
+    }
+
+    const default_path = "C:\\VulkanSDK\\1.4.341.1";
+    if (path_exists(default_path)) {
+        return default_path;
+    }
+    return null;
+}
+
+fn detect_ffmpeg_windows() ?[]const u8 {
+    const default_path = "D:\\d-sdk\\ffmpeg-n8.0-latest-win64-lgpl-shared-8.0";
+    if (path_exists(default_path)) {
+        return default_path;
+    }
+    return null;
 }
 
 fn linux_multiarch_dir(target: std.Build.ResolvedTarget, b: *std.Build) []const u8 {
@@ -291,8 +315,66 @@ fn platform_default_prefixes(os_tag: std.Target.Os.Tag) []const []const u8 {
     return switch (os_tag) {
         .macos => &.{ "/opt/homebrew", "/usr/local", "/opt/local" },
         .linux => &.{ "/usr", "/usr/local" },
-        else => &.{"/usr/local"},
+        else => &.{},
     };
+}
+
+fn windows_auto_detect_prefix(b: *std.Build, dep: DependencyKind) ?[]const u8 {
+    return switch (dep) {
+        .vulkan => detect_vulkan_sdk_windows(b),
+        .ffmpeg => detect_ffmpeg_windows(),
+        .sdl3 => null,
+    };
+}
+
+fn third_party_prefix(dep: DependencyKind) ?[]const u8 {
+    const path = switch (dep) {
+        .sdl3 => "third_party/sdl",
+        .vulkan => "third_party/vulkan",
+        .ffmpeg => "third_party/ffmpeg",
+    };
+    if (path_exists(path)) {
+        return path;
+    }
+    return null;
+}
+
+fn runtime_dependency_prefix(b: *std.Build, dep_options: DependencyOptions, dep: DependencyKind) ?[]const u8 {
+    return switch (dep) {
+        .sdl3 => dep_options.sdl3_prefix orelse third_party_prefix(.sdl3),
+        .vulkan => dep_options.vulkan_prefix orelse windows_auto_detect_prefix(b, .vulkan) orelse third_party_prefix(.vulkan),
+        .ffmpeg => dep_options.ffmpeg_prefix orelse windows_auto_detect_prefix(b, .ffmpeg) orelse third_party_prefix(.ffmpeg),
+    };
+}
+
+fn install_windows_runtime_dlls(b: *std.Build, target: std.Build.ResolvedTarget, dep_options: DependencyOptions) void {
+    if (target.result.os.tag != .windows) {
+        return;
+    }
+
+    if (runtime_dependency_prefix(b, dep_options, .sdl3)) |sdl_prefix| {
+        const sdl_dll = b.fmt("{s}/bin/SDL3.dll", .{sdl_prefix});
+        if (path_exists(sdl_dll)) {
+            b.getInstallStep().dependOn(&b.addInstallBinFile(.{ .cwd_relative = sdl_dll }, "SDL3.dll").step);
+        }
+    }
+
+    if (runtime_dependency_prefix(b, dep_options, .ffmpeg)) |ffmpeg_prefix| {
+        const ffmpeg_dlls = [_][]const u8{
+            "avformat-62.dll",
+            "avcodec-62.dll",
+            "swscale-9.dll",
+            "swresample-6.dll",
+            "avutil-60.dll",
+        };
+
+        for (ffmpeg_dlls) |dll| {
+            const dll_path = b.fmt("{s}/bin/{s}", .{ ffmpeg_prefix, dll });
+            if (path_exists(dll_path)) {
+                b.getInstallStep().dependOn(&b.addInstallBinFile(.{ .cwd_relative = dll_path }, dll).step);
+            }
+        }
+    }
 }
 
 fn resolve_dependency(
@@ -336,6 +418,20 @@ fn resolve_dependency(
         );
     }
 
+    if (third_party_prefix(dep)) |tp| {
+        if (resolve_prefix_paths(b, target, dep, tp)) |paths| {
+            return .{ .prefix = paths };
+        }
+    }
+
+    if (os_tag == .windows) {
+        if (windows_auto_detect_prefix(b, dep)) |auto_path| {
+            if (resolve_prefix_paths(b, target, dep, auto_path)) |paths| {
+                return .{ .prefix = paths };
+            }
+        }
+    }
+
     if (!is_native_target) {
         const target_triple = target.query.zigTriple(b.allocator) catch "requested-target";
         std.process.fatal(
@@ -355,7 +451,7 @@ fn resolve_dependency(
     }
 
     std.process.fatal(
-        "Failed to locate {s}. Tried: -D{s}, platform defaults, then pkg-config on Linux. Use -D{s}=/path/to/prefix or install system development packages.",
+        "Failed to locate {s}. Tried: -D{s}, third_party, Windows auto-detect, platform defaults, then pkg-config on Linux. Use -D{s}=/path/to/prefix or install system development packages.",
         .{ dependency_display_name(dep), dependency_arg_name(dep), dependency_arg_name(dep) },
     );
 }
@@ -378,6 +474,20 @@ fn resolve_dependency_for_doctor(
             "Invalid -D{s}={s}. Verify include and library directories under this prefix, or install system development packages.",
             .{ dependency_arg_name(dep), prefix },
         ) };
+    }
+
+    if (third_party_prefix(dep)) |tp| {
+        if (resolve_prefix_paths(b, target, dep, tp)) |paths| {
+            return .{ .prefix = paths };
+        }
+    }
+
+    if (os_tag == .windows) {
+        if (windows_auto_detect_prefix(b, dep)) |auto_path| {
+            if (resolve_prefix_paths(b, target, dep, auto_path)) |paths| {
+                return .{ .prefix = paths };
+            }
+        }
     }
 
     if (!is_native_target) {
@@ -478,7 +588,7 @@ fn setup_platform_dependencies(b: *std.Build, exe: *std.Build.Step.Compile, targ
         apply_dependency_pkg_config(b, exe, .vulkan, resolved);
     }
 
-    link_system_libraries(exe, link_profile);
+    link_system_libraries(exe, target, link_profile);
 }
 
 fn add_platform_c_macros(exe: *std.Build.Step.Compile, target: std.Build.ResolvedTarget) void {
@@ -551,6 +661,7 @@ pub fn build(b: *std.Build) void {
     exe.step.dependOn(&frag_spv.step);
 
     b.installArtifact(exe);
+    install_windows_runtime_dlls(b, target, dep_options);
 
     const stress_exe = b.addExecutable(.{
         .name = "playback_core_stress",
@@ -584,6 +695,43 @@ pub fn build(b: *std.Build) void {
     const stress_step = b.step("stress-playback", "Run playback core stress test");
     const stress_cmd = b.addRunArtifact(stress_exe);
     stress_step.dependOn(&stress_cmd.step);
+
+    const package_windows_step = b.step("package-windows", "Create Windows distributable package");
+    if (target.result.os.tag == .windows) {
+        const bin_dir = b.pathFromRoot("zig-out/bin");
+        const dist_dir = b.pathFromRoot("zig-out/dist");
+        const dist_windows_dir = b.pathFromRoot("zig-out/dist/windows");
+        const dist_zip = b.pathFromRoot("zig-out/dist/cplayer-windows.zip");
+        const sdl_license = b.pathFromRoot("third_party/sdl/LICENSE.txt");
+        const ffmpeg_license = "D:/d-sdk/ffmpeg-n8.0-latest-win64-lgpl-shared-8.0/LICENSE.txt";
+        const windows_readme = b.pathFromRoot("docs/platforms/windows-dev.md");
+        const package_script = b.pathFromRoot("scripts/package_windows.ps1");
+
+        const package_zip = b.addSystemCommand(&.{
+            "powershell",
+            "-NoProfile",
+            "-ExecutionPolicy",
+            "Bypass",
+            "-File",
+            package_script,
+            "-BinDir",
+            bin_dir,
+            "-DistDir",
+            dist_dir,
+            "-DistWindowsDir",
+            dist_windows_dir,
+            "-DistZip",
+            dist_zip,
+            "-SdlLicense",
+            sdl_license,
+            "-FfmpegLicense",
+            ffmpeg_license,
+            "-WindowsReadme",
+            windows_readme,
+        });
+        package_zip.step.dependOn(b.getInstallStep());
+        package_windows_step.dependOn(&package_zip.step);
+    }
 
     if (b.args) |args| {
         run_cmd.addArgs(args);
