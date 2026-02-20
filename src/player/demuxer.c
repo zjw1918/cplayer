@@ -2,6 +2,14 @@
 #include <stdio.h>
 #include <string.h>
 
+static int demuxer_interrupt_callback(void* opaque) {
+    Demuxer* demuxer = (Demuxer*)opaque;
+    if (!demuxer) {
+        return 0;
+    }
+    return SDL_GetAtomicInt(&demuxer->stop_requested) ? 1 : 0;
+}
+
 static void packet_queue_clear(DemuxerPacketQueue* queue) {
     while (queue->count > 0) {
         AVPacket* packet = queue->packets[queue->head];
@@ -68,7 +76,7 @@ static int demux_thread_main(void* userdata) {
 
     while (1) {
         SDL_LockMutex(demuxer->mutex);
-        int stop_requested = demuxer->stop_requested;
+        int stop_requested = SDL_GetAtomicInt(&demuxer->stop_requested);
         SDL_UnlockMutex(demuxer->mutex);
         if (stop_requested) {
             break;
@@ -97,13 +105,13 @@ static int demux_thread_main(void* userdata) {
             can_read = demuxer->can_read_audio;
         }
 
-        while (queue && !demuxer->stop_requested && queue->count >= DEMUXER_PACKET_QUEUE_CAPACITY) {
+        while (queue && !SDL_GetAtomicInt(&demuxer->stop_requested) && queue->count >= DEMUXER_PACKET_QUEUE_CAPACITY) {
             SDL_WaitCondition(demuxer->can_write, demuxer->mutex);
         }
 
-        if (queue && !demuxer->stop_requested) {
+        if (queue && !SDL_GetAtomicInt(&demuxer->stop_requested)) {
             if (packet_queue_push(queue, packet) != 0) {
-                demuxer->stop_requested = 1;
+                SDL_SetAtomicInt(&demuxer->stop_requested, 1);
                 demuxer->eof = 1;
                 SDL_BroadcastCondition(demuxer->can_read_video);
                 SDL_BroadcastCondition(demuxer->can_read_audio);
@@ -113,7 +121,7 @@ static int demux_thread_main(void* userdata) {
             }
         }
 
-        int should_stop = demuxer->stop_requested;
+        int should_stop = SDL_GetAtomicInt(&demuxer->stop_requested);
         SDL_UnlockMutex(demuxer->mutex);
 
         av_packet_unref(packet);
@@ -139,6 +147,15 @@ int demuxer_open(Demuxer* demuxer, const char* filepath) {
     memset(demuxer, 0, sizeof(Demuxer));
     demuxer->video_stream_index = -1;
     demuxer->audio_stream_index = -1;
+    SDL_SetAtomicInt(&demuxer->stop_requested, 0);
+
+    demuxer->fmt_ctx = avformat_alloc_context();
+    if (!demuxer->fmt_ctx) {
+        fprintf(stderr, "Failed to allocate format context\n");
+        goto fail;
+    }
+    demuxer->fmt_ctx->interrupt_callback.callback = demuxer_interrupt_callback;
+    demuxer->fmt_ctx->interrupt_callback.opaque = demuxer;
 
     if (avformat_open_input(&demuxer->fmt_ctx, filepath, NULL, NULL) != 0) {
         fprintf(stderr, "Failed to open file: %s\n", filepath);
@@ -204,7 +221,7 @@ int demuxer_start(Demuxer* demuxer) {
     }
 
     SDL_LockMutex(demuxer->mutex);
-    demuxer->stop_requested = 0;
+    SDL_SetAtomicInt(&demuxer->stop_requested, 0);
     demuxer->eof = 0;
     demuxer->thread_running = 1;
     SDL_UnlockMutex(demuxer->mutex);
@@ -227,7 +244,7 @@ void demuxer_stop(Demuxer* demuxer) {
 
     if (demuxer->mutex) {
         SDL_LockMutex(demuxer->mutex);
-        demuxer->stop_requested = 1;
+        SDL_SetAtomicInt(&demuxer->stop_requested, 1);
         if (demuxer->can_read_video) {
             SDL_BroadcastCondition(demuxer->can_read_video);
         }
@@ -295,7 +312,7 @@ void demuxer_close(Demuxer* demuxer) {
     demuxer->video_stream = NULL;
     demuxer->audio_stream = NULL;
     demuxer->thread_running = 0;
-    demuxer->stop_requested = 0;
+    SDL_SetAtomicInt(&demuxer->stop_requested, 0);
     demuxer->eof = 0;
 }
 
@@ -319,7 +336,7 @@ int demuxer_seek(Demuxer* demuxer, double time_seconds) {
     SDL_LockMutex(demuxer->mutex);
     packet_queue_clear(&demuxer->video_queue);
     packet_queue_clear(&demuxer->audio_queue);
-    demuxer->stop_requested = 0;
+    SDL_SetAtomicInt(&demuxer->stop_requested, 0);
     demuxer->eof = 0;
     SDL_UnlockMutex(demuxer->mutex);
 
@@ -339,7 +356,7 @@ static int demuxer_pop_packet(Demuxer* demuxer, DemuxerPacketQueue* queue, SDL_C
     av_packet_unref(out_packet);
 
     SDL_LockMutex(demuxer->mutex);
-    while (queue->count == 0 && !demuxer->eof && !demuxer->stop_requested && demuxer->thread_running) {
+    while (queue->count == 0 && !demuxer->eof && !SDL_GetAtomicInt(&demuxer->stop_requested) && demuxer->thread_running) {
         SDL_WaitCondition(can_read, demuxer->mutex);
     }
 
@@ -350,7 +367,7 @@ static int demuxer_pop_packet(Demuxer* demuxer, DemuxerPacketQueue* queue, SDL_C
         return 1;
     }
 
-    int stop_requested = demuxer->stop_requested;
+    int stop_requested = SDL_GetAtomicInt(&demuxer->stop_requested);
     int eof = demuxer->eof;
     SDL_UnlockMutex(demuxer->mutex);
 

@@ -3,30 +3,31 @@
 #include <stdlib.h>
 #include <string.h>
 
-static VkShaderModule create_shader_module_from_file(VkDevice device, const char* filepath) {
-    FILE* f = fopen(filepath, "rb");
-    if (!f) {
-        fprintf(stderr, "Failed to open shader: %s\n", filepath);
+extern const unsigned char* cplayer_video_vert_spv_ptr(void);
+extern size_t cplayer_video_vert_spv_len(void);
+extern const unsigned char* cplayer_video_frag_spv_ptr(void);
+extern size_t cplayer_video_frag_spv_len(void);
+
+static VkShaderModule create_shader_module_from_memory(VkDevice device, const unsigned char* data, size_t size) {
+    if (!data || size == 0 || (size & 3u) != 0) {
         return VK_NULL_HANDLE;
     }
 
-    fseek(f, 0, SEEK_END);
-    long size = ftell(f);
-    fseek(f, 0, SEEK_SET);
-
-    char* data = malloc(size);
-    fread(data, 1, size, f);
-    fclose(f);
+    unsigned char* copy = malloc(size);
+    if (!copy) {
+        return VK_NULL_HANDLE;
+    }
+    memcpy(copy, data, size);
 
     VkShaderModuleCreateInfo info = {
         .sType = VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO,
-        .codeSize = (size_t)size,
-        .pCode = (uint32_t*)data,
+        .codeSize = size,
+        .pCode = (uint32_t*)copy,
     };
 
     VkShaderModule module;
     VkResult result = vkCreateShaderModule(device, &info, NULL, &module);
-    free(data);
+    free(copy);
 
     if (result != VK_SUCCESS) {
         fprintf(stderr, "Failed to create shader module: %d\n", result);
@@ -218,12 +219,12 @@ int renderer_init(Renderer* ren, App* app) {
     memset(ren, 0, sizeof(Renderer));
     ren->app = app;
 
-    ren->vert_module = create_shader_module_from_file(app->device, "src/shaders/video.vert.spv");
+    ren->vert_module = create_shader_module_from_memory(app->device, cplayer_video_vert_spv_ptr(), cplayer_video_vert_spv_len());
     if (!ren->vert_module) {
         return -1;
     }
 
-    ren->frag_module = create_shader_module_from_file(app->device, "src/shaders/video.frag.spv");
+    ren->frag_module = create_shader_module_from_memory(app->device, cplayer_video_frag_spv_ptr(), cplayer_video_frag_spv_len());
     if (!ren->frag_module) {
         return -1;
     }

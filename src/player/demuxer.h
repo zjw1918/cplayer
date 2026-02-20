@@ -31,7 +31,7 @@ typedef struct Demuxer {
 
     SDL_Thread* thread;
     int thread_running;
-    int stop_requested;
+    SDL_AtomicInt stop_requested;
     int eof;
 } Demuxer;
 

@@ -3,6 +3,9 @@
 #include <string.h>
 #include <SDL3/SDL.h>
 #include <SDL3/SDL_timer.h>
+#if defined(_WIN32)
+#include <windows.h>
+#endif
 #include "app/app.h"
 #include "player/player.h"
 #include "player/playback_core.h"
@@ -18,6 +21,19 @@ static AudioOutput g_audio_output;
 static VideoPipeline g_video_pipeline;
 static PlaybackCore g_playback_core;
 
+#if defined(_WIN32)
+static volatile LONG g_shutdown_complete = 0;
+
+static DWORD WINAPI shutdown_watchdog_thread_main(LPVOID userdata) {
+    (void)userdata;
+    Sleep(7000);
+    if (InterlockedCompareExchange(&g_shutdown_complete, 0, 0) == 0) {
+        TerminateProcess(GetCurrentProcess(), 3);
+    }
+    return 0;
+}
+#endif
+
 static void render_video(void* userdata) {
     Renderer* ren = (Renderer*)userdata;
     renderer_render(ren);
@@ -28,6 +44,19 @@ static void render_video(void* userdata) {
 }
 
 int main(int argc, char* argv[]) {
+#if defined(_WIN32)
+    HANDLE instance_mutex = CreateMutexA(NULL, TRUE, "Local\\CPlayerSingleInstance");
+    HANDLE shutdown_watchdog_thread = NULL;
+    if (!instance_mutex) {
+        return 1;
+    }
+    if (GetLastError() == ERROR_ALREADY_EXISTS) {
+        CloseHandle(instance_mutex);
+        return 0;
+    }
+    InterlockedExchange(&g_shutdown_complete, 0);
+#endif
+
     int exit_code = 1;
     int ui_initialized = 0;
     int playback_core_initialized = 0;
@@ -158,6 +187,12 @@ int main(int argc, char* argv[]) {
     exit_code = 0;
 
 cleanup:
+#if defined(_WIN32)
+    if (!shutdown_watchdog_thread) {
+        shutdown_watchdog_thread = CreateThread(NULL, 0, shutdown_watchdog_thread_main, NULL, 0, NULL);
+    }
+#endif
+
     if (playback_core_initialized) {
         playback_core_destroy(&g_playback_core);
     }
@@ -169,5 +204,16 @@ cleanup:
     player_destroy(&g_player);
     renderer_destroy(&g_renderer);
     app_destroy(&app);
+
+#if defined(_WIN32)
+    InterlockedExchange(&g_shutdown_complete, 1);
+    if (shutdown_watchdog_thread) {
+        WaitForSingleObject(shutdown_watchdog_thread, 100);
+        CloseHandle(shutdown_watchdog_thread);
+    }
+    if (instance_mutex) {
+        CloseHandle(instance_mutex);
+    }
+#endif
     return exit_code;
 }

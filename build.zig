@@ -627,6 +627,9 @@ pub fn build(b: *std.Build) void {
             .optimize = optimize,
         }),
     });
+    if (target.result.os.tag == .windows) {
+        exe.subsystem = .Windows;
+    }
 
     exe.addCSourceFiles(.{
         .files = &.{
@@ -654,6 +657,19 @@ pub fn build(b: *std.Build) void {
     exe.addIncludePath(b.path("src"));
     exe.addIncludePath(b.path("third_party/imgui"));
     exe.addIncludePath(b.path("third_party/imgui/backends"));
+
+    const shader_embed_obj = b.addObject(.{
+        .name = "shader_embed",
+        .root_module = b.createModule(.{
+            .root_source_file = b.path("src/shader_embed.zig"),
+            .target = target,
+            .optimize = optimize,
+        }),
+    });
+    shader_embed_obj.step.dependOn(&vert_spv.step);
+    shader_embed_obj.step.dependOn(&frag_spv.step);
+    exe.addObject(shader_embed_obj);
+
     exe.linkLibCpp();
     setup_platform_dependencies(b, exe, target, dep_options, .{ .include_vulkan = true });
 

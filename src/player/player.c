@@ -255,35 +255,36 @@ int player_apply_seek(Player* player) {
         return 0;
     }
 
-    if (player->video_decode_mutex) {
-        SDL_LockMutex(player->video_decode_mutex);
-    }
-    if (player->audio_decode_mutex) {
-        SDL_LockMutex(player->audio_decode_mutex);
-    }
-
     double target = player->seek_target;
     int result = -1;
     if (demuxer_seek(&player->demuxer, target) == 0) {
+        if (player->video_decode_mutex) {
+            SDL_LockMutex(player->video_decode_mutex);
+        }
+        if (player->audio_decode_mutex) {
+            SDL_LockMutex(player->audio_decode_mutex);
+        }
+
         video_decoder_flush(&player->decoder);
         player->decoder.pts = target;
         if (player->has_audio) {
             audio_decoder_flush(&player->audio_decoder);
             player->audio_decoder.pts = target;
         }
+
+        if (player->audio_decode_mutex) {
+            SDL_UnlockMutex(player->audio_decode_mutex);
+        }
+        if (player->video_decode_mutex) {
+            SDL_UnlockMutex(player->video_decode_mutex);
+        }
+
         player->current_time = target;
         player->eof = 0;
         player->seek_pending = 0;
         result = 0;
     } else {
         player->seek_pending = 0;
-    }
-
-    if (player->audio_decode_mutex) {
-        SDL_UnlockMutex(player->audio_decode_mutex);
-    }
-    if (player->video_decode_mutex) {
-        SDL_UnlockMutex(player->video_decode_mutex);
     }
 
     return result;
